@@ -55,8 +55,8 @@ body.empty #video, body.audio #video { visibility: hidden; }
 .center-card[hidden] { display: none; }
 body:not(.empty) #welcome { display: none; }
 
-.logo svg.emboss { width: 112px; height: 112px; }  /* the welcome snake: drawn as it is */
-.logo svg:not(.emboss) {
+.logo img.snake { display: block; width: 112px; height: 112px; }  /* web/snake.svg */
+.logo svg {
     width: 76px;
     height: 76px;
     fill: none;
@@ -64,7 +64,7 @@ body:not(.empty) #welcome { display: none; }
     stroke-width: 2.4;
     stroke-linejoin: round;
 }
-.logo svg:not(.emboss) path { fill: var(--accent); stroke: none; }
+.logo svg path { fill: var(--accent); stroke: none; }
 #audio-only .logo svg path { fill: none; stroke: var(--accent); }
 
 .center-card h1 { margin: 6px 0 0; font-size: 26px; font-weight: 600; letter-spacing: 0.2px; }
@@ -415,6 +415,31 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 #keys dt { white-space: nowrap; }
 #keys dd { margin: 0; color: var(--muted); }
 
+/* About: in the middle, over the player as it is (no dimming behind it). */
+#about {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(380px, 92vw);
+    padding: 18px 22px 16px;
+    text-align: center;
+    font-size: 13px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+    background: #17191e;  /* solid: a picture drawn natively under the page can't be blurred */
+}
+#about .snake { display: block; width: 96px; height: 96px; margin: 0 auto 2px; }
+#about h2 { margin: 2px 0 0; font-size: 20px; font-weight: 600; }
+#about p { margin: 4px 0; color: var(--muted); }
+#about .dedication { margin: 8px 0 2px; color: var(--text); font-style: italic; }
+#about .tagline { color: var(--text); margin-top: 8px; }
+#about dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0 10px; text-align: left; }
+#about dt { color: var(--muted); white-space: nowrap; }
+#about dd { margin: 0; overflow-wrap: anywhere; }
+#about .credits, #about .copyright { font-size: 12px; }
+#about-close { position: absolute; top: 8px; right: 8px; }
+#about-close:focus:not(:focus-visible) { outline: none; }
+
 /* --- In and out points on the seek bar --- */
 
 
@@ -458,7 +483,7 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 .speed.changed #speed-value { color: var(--accent); }
 #speed-wheel { display: block; width: 100%; height: 9px; cursor: ew-resize; touch-action: none; border-radius: 3px; }
 
-/* The menu's Help heading opens the keys. */
+/* The menu's Help heading opens the keys, About the about box. */
 #menu h3 button.heading {
     padding: 0;
     border: 0;

@@ -349,6 +349,26 @@ export async function runSelfTest(k, config) {
         const keysShown = !document.getElementById('keys').hidden;
         document.getElementById('keys').click();
         check(keysShown && document.getElementById('menu').hidden, 'clicking HELP opens the keys', { keysShown });
+        // About, below Help: the about box, over the player with nothing dimmed; Esc closes it.
+        menu.click();
+        await sleep(50);
+        const headings = [...document.querySelectorAll('#menu h3')].map((h) => h.textContent.trim().toUpperCase());
+        check(headings.indexOf('ABOUT') === headings.indexOf('HELP') + 1, 'About right below Help', { headings });
+        document.getElementById('menu-about').click();
+        await sleep(50);
+        const about = document.getElementById('about');
+        const aboutText = about.textContent;
+        const shown = !about.hidden && document.getElementById('menu').hidden;
+        const box = about.getBoundingClientRect();
+        // Nothing over the page but the box: the point beside it is the page's own.
+        const beside = document.elementFromPoint(Math.max(2, box.left - 40), box.top + box.height / 2);
+        check(shown && /Version \d/.test(aboutText) && /FFmpeg \S+/.test(aboutText) && aboutText.includes('© 2026 Bouncyball') && aboutText.includes('Dedicated to KAA'),
+              'About shows the version, FFmpeg\'s, the copyright', { shown, aboutText });
+        check(!about.contains(beside) && getComputedStyle(document.body).filter === 'none' && !document.querySelector('.backdrop'),
+              'nothing dimmed around it', { beside: beside && (beside.id || beside.tagName) });
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(30);
+        check(about.hidden, 'Esc closes About');
         return { seen };
     });
 

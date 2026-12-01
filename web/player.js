@@ -1162,7 +1162,45 @@ function renderMenu() {
     open.addEventListener('click', () => { closeMenu(); toggleKeys(true); });
     help.append(open);
     menu.append(help);
+    // About, below Help: the about box.
+    const about = document.createElement('h3');
+    const aboutButton = document.createElement('button');
+    aboutButton.type = 'button';
+    aboutButton.className = 'heading';
+    aboutButton.id = 'menu-about';
+    aboutButton.textContent = 'About';
+    aboutButton.title = 'About KAAPlay';
+    aboutButton.addEventListener('click', () => { closeMenu(); showAbout(true); });
+    about.append(aboutButton);
+    menu.append(about);
 }
+
+// The about box: the version and what the player is made of, over the player (nothing dimmed).
+// Closed by its button, Esc, or a click outside it.
+function showAbout(on) {
+    const box = $('about');
+    if (on) {
+        const c = state.config || {};
+        $('about-version').textContent = `Version ${c.version || '?'}${c.build ? ` · ${c.build} build` : ''}`;
+        const engine = c.webEngine || {};
+        const rows = [
+            ['Video', c.native ? `drawn natively: ${c.native}` : 'drawn by the page (WebGL)'],
+            ['Decoding', `FFmpeg ${c.ffmpeg || '?'} (LGPL)${c.hwdec ? `, hardware: ${c.hwdec}` : ''}`],
+            ['Interface', `uniapi · ${engine.name || 'web engine'} ${engine.version || ''}`.trim()],
+        ];
+        const list = $('about-details');
+        list.replaceChildren(...rows.flatMap(([term, text]) => [
+            Object.assign(document.createElement('dt'), { textContent: term }),
+            Object.assign(document.createElement('dd'), { textContent: text }),
+        ]));
+    }
+    box.hidden = !on;
+    if (on) $('about-close').focus();
+}
+$('about-close').addEventListener('click', () => showAbout(false));
+document.addEventListener('pointerdown', (event) => {
+    if (!$('about').hidden && !$('about').contains(event.target)) showAbout(false);
+}, true);
 
 function openMenu() {
     renderMenu();
@@ -1286,6 +1324,7 @@ document.addEventListener('keydown', (event) => {
         case 'Escape':
             if (!$('menu').hidden) { handled(); closeMenu(); }
             else if (!$('keys').hidden) { handled(); toggleKeys(false); }
+            else if (!$('about').hidden) { handled(); showAbout(false); }
             else if (state.fullscreen) { handled(); toggleFullscreen(false); }
             break;
         case 'o': case 'O': handled(); openFile(); break;

@@ -122,7 +122,7 @@ button, the playback speed, its value above a slim wheel as in MLVRaw Lab (¼× 
 keeps its pitch): drag the wheel (Ctrl: finer; it snaps to 1×), or scroll it (whole speeds
 above 1×, quarters below; Ctrl: quarters and tenths); double-click it or click the value for 1×.
 On the right, before the settings, the volume between its level meters: the left channel above
-it, the right below. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys:
+it, the right below. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys, and ABOUT below it the about box (the version, the dedication to KAA, the video output, FFmpeg's and the web engine's versions; over the player, nothing dimmed; Esc or a click outside closes it):
 
 | Key | |
 |---|---|
@@ -216,6 +216,7 @@ pixels within 1 of FFmpeg's on 99 % of the picture (GPU), mean difference 0.03; 
 ## Layout
 
 ```
+web/snake.svg       the welcome screen's and About's snake (turquoise, scaled, embossed)
 assets/kaaplay.svg  the icon (the snake from SVG Repo's "snake-tongue", white on the player's blue);
                     kaaplay.ico is it at 16 to 256 px (rendered from the SVG, for Windows)
 src/main.cpp        the app: window, what the page can call, command line, saving and exporting

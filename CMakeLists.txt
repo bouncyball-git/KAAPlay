@@ -128,7 +128,8 @@ endif()
 # The icon (assets/kaaplay.svg; on Windows its .ico, 16 to 256 px): the .exe's, the taskbar's and
 # the window's; macOS's bundle and the Linux menu's from the SVG (uniapi_install).
 uniapi_icon(kaaplay "${CMAKE_CURRENT_SOURCE_DIR}/assets/kaaplay.ico"
-            NAME "KAAPlay" DESCRIPTION "KAAPlay video player" VERSION ${PROJECT_VERSION})
+            NAME "KAAPlay" DESCRIPTION "KAAPlay video player" VERSION ${PROJECT_VERSION}
+            COPYRIGHT "© 2026 Bouncyball")
 
 if(WIN32 AND KAAPLAY_FFMPEG_DLLS)
     # FFmpeg's DLLs next to the program, so it runs from the build folder.

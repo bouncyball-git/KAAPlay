@@ -38,6 +38,10 @@
 
 #include <uniapi/uniapi.hpp>
 
+extern "C" {
+#include <libavutil/avutil.h>
+}
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -192,6 +196,13 @@ int main() {
         return json{{"version", KAAPLAY_VERSION},
                     {"hwdec", playerOptions.hwdec},
                     {"minWidth", kMinWidth},
+                    {"ffmpeg", av_version_info()},
+                    {"webEngine", {{"name", app.webEngine().name}, {"version", app.webEngine().version}}},
+#ifdef KAAPLAY_TESTS
+                    {"build", "debug"},
+#else
+                    {"build", "release"},
+#endif
                     {"native", player.nativeVideo()},  // "": the page draws every picture
                     {"mute", mute || !selftest.empty()},  // the self-test is always silent
                     {"selftest", selftestInfo}};
