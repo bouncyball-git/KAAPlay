@@ -1,11 +1,16 @@
-// The page's sound: an AudioContext with the worklet (audio-worklet.js) and a gain for volume.
+// The page's sound: an AudioContext with the worklet (audio-worklet.js), then the volume (a gain,
+// up to a little above 0 dB), the meters' tap, and the mute (silent, muted):
+//   worklet -> volume -> meters' analysers
+//                     -> mute -> speakers
 // It is also the master clock: time() is the media time of the sample being heard right now.
 
 export class AudioOutput {
     constructor() {
         this.context = new AudioContext({ latencyHint: 'playback' });
-        this.gain = this.context.createGain();
-        this.gain.connect(this.context.destination);
+        this.gain = this.context.createGain();      // the volume
+        this.mute = this.context.createGain();      // 0 while muted or silent
+        this.gain.connect(this.mute);
+        this.mute.connect(this.context.destination);
         this.node = null;
         this.serial = -1;
         this.clock = null;          // the worklet's latest report
@@ -17,9 +22,10 @@ export class AudioOutput {
             });
             this.node.port.onmessage = (event) => this.onMessage(event.data);
             this.node.connect(this.gain);
-            // The meters' tap: each channel into an analyser, before the volume (the file's level).
+            // The meters' tap: each channel into an analyser, after the volume (a boost above 0 dB
+            // shows there, and clips), before the mute.
             const splitter = this.context.createChannelSplitter(2);
-            this.node.connect(splitter);
+            this.gain.connect(splitter);
             this.analysers = [0, 1].map((channel) => {
                 const analyser = this.context.createAnalyser();
                 analyser.fftSize = 1024;
@@ -96,12 +102,13 @@ export class AudioOutput {
         this.setVolume(this.volume ?? 1, this.muted ?? false);
     }
 
-    setVolume(volume, muted) {
-        this.volume = volume;
+    // `gain`: the volume as an amplitude factor (1 is 0 dB; above 1 a boost); muted: none heard.
+    setVolume(gain, muted) {
+        this.volume = gain;
         this.muted = muted;
-        // Perceived loudness grows about with the square of the amplitude.
-        const value = muted || this.silent !== false ? 0 : volume * volume;
-        this.gain.gain.setTargetAtTime(value, this.context.currentTime, 0.015);
+        const now = this.context.currentTime;
+        this.gain.gain.setTargetAtTime(gain, now, 0.015);
+        this.mute.gain.setTargetAtTime(muted || this.silent !== false ? 0 : 1, now, 0.015);
     }
 
     // The context time of the sample being heard now.

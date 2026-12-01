@@ -107,14 +107,15 @@ Files can also be dropped on the window or opened with **O**. The window remembe
 The transport is |< [ < ▶ > ] >|, as in MLVRaw Lab: previous clip in the folder, set the in point,
 one frame back, play, one frame on, set the out point, next clip (Alt+click on [ or ] clears that
 point; a point set lights its button). The range works as MLVRaw Lab's: the whole file until a
-point is set, then painted on the seek bar as a see-through blue box: the in point alone, from it
-to the end; with the out point, from in to out. A point never passes the other (it stops at it);
-Alt+click puts it back to the file's edge. After the speed: Repeat (pressed while on) and, while a
-range is set, Clear. After the time, the playback speed: its value above a wheel, as in MLVRaw Lab (¼× to
-4×, the sound keeps its pitch): drag the wheel (Ctrl: finer; it snaps to 1×), or scroll it (whole
-speeds above 1×, quarters below; Ctrl: quarters and tenths); double-click it or click the value
-for 1×. On the right, before the settings, the volume slider between its level meters, rows of
-dots: the left channel above it, the right below. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys:
+point is set, then painted in the seek bar in a light shade of the progress's blue: the in point
+alone, from it to the end; with the out point, from in to out. The progress (solid blue) then
+shows only inside the range, from the in point to the playhead. A point never passes the other
+(it stops at it); Alt+click puts it back to the file's edge. After the transport: Repeat (pressed
+while on) and, while a range is set, Clear; then the playback speed, its value above a slim wheel
+as in MLVRaw Lab (¼× to 4×, the sound keeps its pitch): drag the wheel (Ctrl: finer; it snaps to
+1×), or scroll it (whole speeds above 1×, quarters below; Ctrl: quarters and tenths);
+double-click it or click the value for 1×; then the time. On the right, before the settings, the
+volume between its level meters: the left channel above it, the right below. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys:
 
 | Key | |
 |---|---|
@@ -145,9 +146,13 @@ picture.
   mov_text) come as events ahead of their time and show as text over the picture; ASS styling is
   dropped. A track marked default or forced is chosen at the start. An exact seek first reads
   the subtitles of the 10 s before its target, so one that began earlier still shows.
-- **The level meters** (dots: green, yellow from −12 dB, red from −3 dB, the peak held as a white
-  dot) on both sides of the volume slider show the file's level (before the volume, so they
-  move when muted too).
+- **The volume and its meters** share one scale: 18 dots, 3 dB each from −48 dB, 0 dB after the
+  16th. The volume is in dB on it: its knob at 0 dB (the default) sits right under the meters'
+  0 dB, where a small mark is; to the left down to off, to the right up to about +3 dB of gain
+  (↑ ↓ and the wheel: 1.5 dB steps). The meters show the level after the volume (and before the
+  mute, so they move when muted too): green, the three dots under 0 dB yellow to orange; over
+  0 dB, the hot dot while the level is over, and the clip dot, lit by any sample over full scale
+  and held 1.5 s. The peak is held a moment as a white dot.
 - **Hidden or minimised**: no pictures are converted or sent, and only reference pictures are
   decoded, kept level with the sound by the page's clock; the sound goes on.
 - **Falling behind** (heavy video, a speed above 1×): pictures whose time has passed are dropped

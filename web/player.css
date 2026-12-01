@@ -199,7 +199,22 @@ body.fullscreen #fullscreen .i-exit { display: block; }
     margin: 0 4px 0 2px;
 }
 .meter { display: block; width: 92px; height: 3px; }
+/* The fader in dB on the meters' scale: 0 dB right under the meters' 0 dB (16 of their 18 dots),
+   marked by a small line the knob covers there. */
+.fader { position: relative; width: 92px; height: 9px; display: flex; align-items: center; }
+.fader .zero {
+    position: absolute;
+    left: calc(100% * 16 / 18);
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    margin-left: -0.5px;
+    background: var(--muted);
+    pointer-events: none;
+}
 #volume {
+    position: relative;  /* over the 0 dB mark: its knob covers it there */
+    z-index: 1;
     width: 92px;
     height: 4px;
     margin: 0;
@@ -237,12 +252,17 @@ body.fullscreen #fullscreen .i-exit { display: block; }
     overflow: hidden;
     transition: transform 0.12s ease;
 }
+/* The progress, solid blue: from the start to the playhead; with an in-out range, only inside it,
+   from the in point to the playhead (--from, --to: the range, 0 and 1 without one). */
 #seek .fill {
-    width: 100%;
-    height: 100%;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--from, 0) * 100%);
+    width: calc((var(--to, 1) - var(--from, 0)) * 100%);
     background: var(--accent);
     transform-origin: left;
-    transform: scaleX(var(--progress, 0));
+    transform: scaleX(clamp(0, (var(--progress, 0) - var(--from, 0)) / max(0.000001, var(--to, 1) - var(--from, 0)), 1));
 }
 #seek .thumb {
     position: absolute;
@@ -395,18 +415,15 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 
 
 
-/* The in-out range as MLVRaw Lab shows it: a see-through box a little taller than the bar, from the
-   in point (or the start) to the out point (or the end), in blue (MLVRaw Lab's orange there). */
+/* The in-out range in the bar itself, the progress's blue made light: from the in point (or the
+   start) to the out point (or the end). */
 #seek .loop {
     position: absolute;
-    top: 5px;
-    height: 8px;
-    left: calc(var(--in, 0) * 100%);
-    width: calc((var(--out, 0) - var(--in, 0)) * 100%);
-    border-radius: 3px;
-    background: rgba(76, 141, 255, 0.28);
-    border: 1px solid rgba(76, 141, 255, 0.55);
-    pointer-events: none;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--from, 0) * 100%);
+    width: calc((var(--to, 1) - var(--from, 0)) * 100%);
+    background: rgba(76, 141, 255, 0.4);
 }
 #seek .loop[hidden] { display: none; }
 
@@ -433,7 +450,7 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 }
 #speed-value:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); }
 .speed.changed #speed-value { color: var(--accent); }
-#speed-wheel { display: block; width: 100%; height: 12px; cursor: ew-resize; touch-action: none; border-radius: 3px; }
+#speed-wheel { display: block; width: 100%; height: 9px; cursor: ew-resize; touch-action: none; border-radius: 3px; }
 
 /* The menu's Help heading opens the keys. */
 #menu h3 button.heading {

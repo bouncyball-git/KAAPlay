@@ -58,10 +58,20 @@ const state = {
     reopenPaused: null,      // opening the same file again with other tracks: stay paused?
     exporting: false,
     fullscreen: false,
-    volume: Number(localStorage.getItem('kaaplay.volume') ?? 1),
+    volume: savedVolume(),   // dB, on the meters' scale (VOLUME_OFF: none)
     muted: localStorage.getItem('kaaplay.muted') === '1',
     stats: { drawn: 0, dropped: 0, hw: false, frameMs: 1000 / 60, lastTick: 0 },
 };
+
+// The volume is in dB, from VOLUME_OFF (nothing) to a little above 0 dB; it was a 0..1 amount whose
+// square was the gain before (kept as 'kaaplay.volume'), read once into dB.
+function savedVolume() {
+    const db = localStorage.getItem('kaaplay.volumeDb');
+    if (db !== null && Number.isFinite(Number(db))) return Number(db);
+    const old = localStorage.getItem('kaaplay.volume');
+    if (old !== null && Number(old) > 0) return Math.max(-45, 40 * Math.log10(Math.min(1, Number(old))));
+    return 0;
+}
 
 const hasAudio = () => !!(state.info && state.info.audio);
 const hasVideo = () => !!(state.info && state.info.video);
@@ -689,8 +699,8 @@ function updateLoopMarks() {
     const end = duration();
     const r = loopRange();
     const fraction = (t) => (end > 0 ? Math.min(1, Math.max(0, t / end)) : 0);
-    seekBar.style.setProperty('--in', fraction(r.in).toFixed(5));
-    seekBar.style.setProperty('--out', fraction(r.out).toFixed(5));
+    seekBar.style.setProperty('--from', hasLoopRange() ? fraction(r.in).toFixed(5) : '0');
+    seekBar.style.setProperty('--to', hasLoopRange() ? fraction(r.out).toFixed(5) : '1');
     seekBar.querySelector('.loop').hidden = !hasLoopRange();
     updateRangeButtons();
 }
@@ -798,18 +808,45 @@ async function toggleFullscreen(on) {
     document.body.classList.toggle('fullscreen', state.fullscreen);
 }
 
-function setVolume(volume, muted = state.muted) {
-    state.volume = Math.min(1, Math.max(0, volume));
+// The meters' scale: 18 dots across the width, 3 dB each, from -48 dB; 0 dB after the 16th, then
+// two above it (hot, clip). The fader (dB) lies on the same scale: its knob's centre at a level's
+// place there, so 0 dB sits right under the meters' 0 dB.
+const METER_DOTS = 18;
+const METER_FLOOR = -48;
+const METER_STEP = 3;
+const VOLUME_STEP = 1.5;  // dB a key press or wheel step
+let volumeLimits = { min: -45, max: 3 };  // dB at the slider's ends (where its knob's centre can go)
+
+function placeFader() {
+    const slider = $('volume');
+    const width = slider.clientWidth;
+    if (!width) return;
+    const radius = 4.5;  // half the knob (player.css: 9 px)
+    const span = METER_DOTS * METER_STEP;
+    volumeLimits = { min: METER_FLOOR + (span * radius) / width, max: METER_FLOOR + (span * (width - radius)) / width };
+    slider.min = String(volumeLimits.min);
+    slider.max = String(volumeLimits.max);
+    setVolume(state.volume, state.muted);
+}
+
+const volumeOff = (db) => db <= volumeLimits.min + 0.01;
+const volumeText = (db) => (volumeOff(db) ? 'Volume off' : `Volume ${db > 0 ? '+' : ''}${db.toFixed(1)} dB`);
+
+function setVolume(db, muted = state.muted) {
+    state.volume = Math.min(volumeLimits.max, Math.max(volumeLimits.min, Number.isFinite(db) ? db : 0));
     state.muted = muted;
-    audio.setVolume(state.volume, state.muted);
-    localStorage.setItem('kaaplay.volume', String(state.volume));
+    const off = volumeOff(state.volume);
+    audio.setVolume(off ? 0 : 10 ** (state.volume / 20), state.muted);
+    localStorage.setItem('kaaplay.volumeDb', String(state.volume));
     localStorage.setItem('kaaplay.muted', state.muted ? '1' : '0');
     const slider = $('volume');
-    slider.value = String(state.muted ? 0 : state.volume);
-    slider.style.setProperty('--level', `${(state.muted ? 0 : state.volume) * 100}%`);
+    const shown = state.muted ? volumeLimits.min : state.volume;
+    slider.value = String(shown);
+    const fraction = (shown - volumeLimits.min) / (volumeLimits.max - volumeLimits.min);
+    slider.style.setProperty('--level', `${fraction * 100}%`);
     const mute = $('mute');
-    mute.classList.toggle('muted', state.muted || state.volume === 0);
-    mute.classList.toggle('low', state.volume < 0.5);
+    mute.classList.toggle('muted', state.muted || off);
+    mute.classList.toggle('low', state.volume < -12);
     mute.title = state.muted ? 'Unmute (M)' : 'Mute (M)';
 }
 
@@ -915,15 +952,18 @@ function toast(text, isError = false, ms = 0) {
     toastTimer = setTimeout(() => { element.hidden = true; }, ms || (isError ? 6000 : 1500));
 }
 
-// Two horizontal level bars above the volume slider, left over right: dBFS from -60 to 0
-// (green, yellow from -12, red from -3), with a peak mark that falls back slowly.
-const meterPeaks = [0, 0];
-// Each channel a row of dots, lit as far as its level reaches (green, yellow from -12 dB, red from
-// -3 dB), its peak held a moment as one white dot: the left channel above the slider, the right
-// below.
-const METER_ZONES = [[48 / 60, '#4cd97b'], [57 / 60, '#ffd60a'], [1, '#ff5a5a']];
+// Each channel a row of METER_DOTS dots on the fader's scale, its level after the volume: 3 dB a dot
+// from -48 dB, green, the three under 0 dB yellow to orange; over 0 dB (the volume above 0 dB can
+// take it there) the hot dot while the level is over, and the clip dot, lit by any sample over
+// full scale and held a moment. The peak is held a moment too, as a white dot. The left channel
+// above the fader, the right below.
+const METER_COLOURS = { green: '#4cd97b', '-9': '#ffd60a', '-6': '#ffb21f', '-3': '#ff8a1f', hot: '#ff4d2e', clip: '#ff1f1f' };
+const CLIP_HOLD_MS = 1500;
+const meterPeaks = [0, 0];      // the held peak, in dots
+const meterClipped = [0, 0];    // when each channel last went over full scale (performance.now())
 function drawMeters() {
     const levels = hasAudio() && !state.paused ? audio.levels() : [0, 0];
+    const now = performance.now();
     ['meter-left', 'meter-right'].forEach((id, channel) => {
         const canvas = $(id);
         const scale = window.devicePixelRatio || 1;
@@ -935,24 +975,29 @@ function drawMeters() {
             canvas.height = height;
         }
         const level = levels[channel] || 0;
-        const db = level > 0 ? 20 * Math.log10(level) : -60;
-        const fill = Math.max(0, Math.min(1, (db + 60) / 60));
-        meterPeaks[channel] = Math.max(fill, meterPeaks[channel] - 0.01);
+        const db = level > 0 ? 20 * Math.log10(level) : -Infinity;
+        if (level > 1) meterClipped[channel] = now;
+        // How many of the scale's dots (the 16 under 0 dB, then hot) the level lights.
+        const lit = db > 0 ? 17 : Math.max(0, Math.min(16, Math.ceil((db - METER_FLOOR) / METER_STEP)));
+        meterPeaks[channel] = Math.max(lit, meterPeaks[channel] - 0.05);
+        const peakDot = Math.ceil(meterPeaks[channel]) - 1;
         const context = canvas.getContext('2d');
         context.clearRect(0, 0, width, height);
         const radius = height / 2;
-        const pitch = height + Math.max(1, Math.round(2 * scale));  // a dot, then a gap
-        const count = Math.max(1, Math.floor((width + pitch - height) / pitch));
-        const start = (width - ((count - 1) * pitch + height)) / 2 + radius;
-        const peakDot = meterPeaks[channel] > 0.001 ? Math.min(count - 1, Math.floor(meterPeaks[channel] * count - 1e-9)) : -1;
-        for (let i = 0; i < count; i++) {
-            const at = (i + 0.5) / count;  // the dot's place on the 0..1 scale
+        const pitch = width / METER_DOTS;
+        for (let i = 0; i < METER_DOTS; i++) {
             let colour = 'rgba(255,255,255,0.18)';
-            if (i === peakDot) colour = '#fff';
-            else if (at <= fill) colour = METER_ZONES.find(([to]) => at <= to)[1];
+            if (i === 17) {
+                if (now - meterClipped[channel] < CLIP_HOLD_MS) colour = METER_COLOURS.clip;
+            } else if (i < lit) {
+                colour = i === 16 ? METER_COLOURS.hot : i === 15 ? METER_COLOURS['-3'] : i === 14 ? METER_COLOURS['-6']
+                    : i === 13 ? METER_COLOURS['-9'] : METER_COLOURS.green;
+            } else if (i === peakDot && i < 16) {
+                colour = '#fff';
+            }
             context.fillStyle = colour;
             context.beginPath();
-            context.arc(start + i * pitch, radius, radius, 0, Math.PI * 2);
+            context.arc((i + 0.5) * pitch, radius, radius, 0, Math.PI * 2);
             context.fill();
         }
     });
@@ -1119,7 +1164,7 @@ $('repeat').addEventListener('click', toggleRepeat);
 $('open').addEventListener('click', () => openFile());
 $('welcome-open').addEventListener('click', () => openFile());
 $('fullscreen').addEventListener('click', () => toggleFullscreen());
-$('mute').addEventListener('click', () => setVolume(state.volume || 1, !state.muted));
+$('mute').addEventListener('click', () => setVolume(volumeOff(state.volume) ? 0 : state.volume, !state.muted));
 $('volume').addEventListener('input', (event) => setVolume(Number(event.target.value), false));
 $('info').addEventListener('click', () => toggleStats());
 $('keys').addEventListener('click', () => toggleKeys(false));
@@ -1138,8 +1183,8 @@ $('stage').addEventListener('dblclick', (event) => {
 });
 $('stage').addEventListener('wheel', (event) => {
     if (!state.info) return;
-    setVolume(state.volume - Math.sign(event.deltaY) * 0.05, false);
-    toast(`Volume ${Math.round(state.volume * 100)}%`);
+    setVolume(state.volume - Math.sign(event.deltaY) * VOLUME_STEP, false);
+    toast(volumeText(state.volume));
 }, { passive: true });
 
 // Dropped files are opened by C++ (it gets their paths); the page only keeps the browser from
@@ -1181,9 +1226,9 @@ document.addEventListener('keydown', (event) => {
         case 'p': case 'P': case 'MediaTrackPrevious': handled(); openNeighbour(-1); break;
         case 'a': case 'A': handled(); cycleAudio(); break;
         case 'c': case 'C': handled(); cycleSubtitles(); break;
-        case 'ArrowUp': handled(); setVolume(state.volume + 0.05, false); toast(`Volume ${Math.round(state.volume * 100)}%`); break;
-        case 'ArrowDown': handled(); setVolume(state.volume - 0.05, false); toast(`Volume ${Math.round(state.volume * 100)}%`); break;
-        case 'm': case 'M': handled(); setVolume(state.volume || 1, !state.muted); toast(state.muted ? 'Muted' : 'Sound on'); break;
+        case 'ArrowUp': handled(); setVolume(state.volume + VOLUME_STEP, false); toast(volumeText(state.volume)); break;
+        case 'ArrowDown': handled(); setVolume(state.volume - VOLUME_STEP, false); toast(volumeText(state.volume)); break;
+        case 'm': case 'M': handled(); setVolume(volumeOff(state.volume) ? 0 : state.volume, !state.muted); toast(state.muted ? 'Muted' : 'Sound on'); break;
         case 'f': case 'F': handled(); toggleFullscreen(); break;
         case 'Escape':
             if (!$('menu').hidden) { handled(); closeMenu(); }
@@ -1257,7 +1302,8 @@ function renderStats() {
     $('stats').textContent = lines.join('\n');
 }
 
-setVolume(state.volume, state.muted);
+placeFader();
+new ResizeObserver(placeFader).observe($('volume'));
 updatePlayState();
 updateRangeButtons();
 updateFrameButtons();
@@ -1268,5 +1314,5 @@ layout();
 window.kaaplay = {
     app, state, audio, host, subtitles,
     seek, step, setPaused, setSpeed, selectTracks, cycleAudio, cycleSubtitles, setLoopPoint, clearLoop,
-    toggleRepeat, saveFrame, exportRange, openFile, openNeighbour, neighbours, clockNow, currentTime, refreshPicture,
+    toggleRepeat, saveFrame, exportRange, openFile, openNeighbour, neighbours, clockNow, currentTime, refreshPicture, setVolume,
 };

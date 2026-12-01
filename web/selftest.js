@@ -424,8 +424,8 @@ export async function runSelfTest(k, config) {
             const box = seekBar.querySelector('.loop');
             return { in: state.loop.in, out: state.loop.out, inLit: $('mark-in').classList.contains('set'),
                      outLit: $('mark-out').classList.contains('set'), clearShown: !$('clear-range').hidden, box: !box.hidden,
-                     from: round(Number(seekBar.style.getPropertyValue('--in')) * end, 2),
-                     to: round(Number(seekBar.style.getPropertyValue('--out')) * end, 2) };
+                     from: round(Number(seekBar.style.getPropertyValue('--from')) * end, 2),
+                     to: round(Number(seekBar.style.getPropertyValue('--to')) * end, 2) };
         };
         await pause();
         await seekExact(1);
@@ -439,7 +439,14 @@ export async function runSelfTest(k, config) {
         check(Math.abs(set.out - 2) < 0.001 && set.inLit && set.outLit && set.clearShown && set.box && set.from === 1 && set.to === 2,
               'out too: painted from in to out', set);
         const colour = getComputedStyle(seekBar.querySelector('.loop')).backgroundColor;
-        check(colour === 'rgba(76, 141, 255, 0.28)', 'the range is blue', colour);
+        check(colour === 'rgba(76, 141, 255, 0.4)', 'the range is the progress blue, light', colour);
+        // The solid progress only inside the range: from the in point to the playhead (here at 2,
+        // the out point: the whole range), and nothing of it before the in point.
+        const bar = seekBar.querySelector('.track').getBoundingClientRect();
+        const fill = seekBar.querySelector('.fill').getBoundingClientRect();
+        const fillFrom = round(((fill.left - bar.left) / bar.width) * end, 1);
+        const fillTo = round(((fill.right - bar.left) / bar.width) * end, 1);
+        check(fillFrom === 1 && fillTo === 2, 'the progress is drawn from the in point to the playhead only', { fillFrom, fillTo });
         await seekExact(0.5);
         $('mark-out').click();
         const clamped = marks();
@@ -714,23 +721,67 @@ export async function runSelfTest(k, config) {
         return { sync, refresh };
     });
 
-    await step('controls: volume on the right, the left meter above it, the right below', async () => {
+    await step('controls: |< [ < play > ] >| repeat, speed, time; the fader between its meters, 0 dB under theirs', async () => {
         const box = (id) => document.getElementById(id).getBoundingClientRect();
         const left = box('meter-left');
         const right = box('meter-right');
         const slider = box('volume');
         const menu = box('menu-button');
         const time = box('time');
+        const wheel = box('speed-wheel');
+        const repeat = box('repeat');
+        const next = box('next-clip');
         const layout = { left: [left.x, left.y, left.width, left.height], right: [right.x, right.y, right.width, right.height],
-                         slider: [slider.x, slider.y, slider.width], menu: menu.x, time: time.right };
+                         slider: [slider.x, slider.y, slider.width], menu: menu.x, time: [time.left, time.right],
+                         wheel: [wheel.left, wheel.right, wheel.height], repeat: repeat.left, next: next.right };
         check(left.width > left.height * 10 && right.width > right.height * 10, 'the meters are rows of dots', layout);
         check(left.bottom <= slider.top + 1 && Math.abs(left.left - slider.left) < 2, 'the left meter sits above the slider', layout);
         check(right.top >= slider.bottom - 1 && Math.abs(right.left - slider.left) < 2, 'the right meter sits below it', layout);
         check(slider.right < menu.left && slider.left > time.right, 'between the time and the settings button', layout);
+        check(repeat.left >= next.right && wheel.left > repeat.right && time.left >= wheel.right, 'after >|: repeat, then the speed, then the time', layout);
+        check(wheel.height <= 9.5, 'the speed wheel is slim', layout);
         const order = [...document.querySelectorAll('#controls .row > button, #controls .row > .volume')].map((e) => e.id || e.className);
-        check(order.slice(0, 7).join() === 'previous-clip,mark-in,frame-back,play,frame-forward,mark-out,next-clip',
-              'the transport |< [ < play > ] >|', order);
-        return { layout, order };
+        check(order.slice(0, 8).join() === 'previous-clip,mark-in,frame-back,play,frame-forward,mark-out,next-clip,repeat',
+              'the transport |< [ < play > ] >| and repeat', order);
+        // The knob at 0 dB: its centre right under the meters' 0 dB (after 16 of their 18 dots).
+        const input = document.getElementById('volume');
+        const saved = { volume: state.volume, muted: state.muted };
+        input.value = '0';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        const fraction = (0 - Number(input.min)) / (Number(input.max) - Number(input.min));
+        const knob = slider.left + 4.5 + fraction * (slider.width - 9);
+        const zeroDb = left.left + (left.width * 16) / 18;
+        const mark = document.querySelector('.fader .zero').getBoundingClientRect();
+        check(Math.abs(knob - zeroDb) < 1 && Math.abs(mark.left + mark.width / 2 - zeroDb) < 1,
+              'the knob at 0 dB and the 0 dB mark sit under the 0 dB of the meters', { knob, zeroDb, mark: mark.left });
+        k.setVolume(saved.volume, saved.muted);
+        return { layout, order, knob: round(knob, 1), zeroDb: round(zeroDb, 1), max: round(Number(input.max), 2) };
+    });
+
+    await step('the meters follow the volume (after it, before the mute)', async () => {
+        const input = document.getElementById('volume');
+        const setDb = (db) => { input.value = String(db); input.dispatchEvent(new Event('input', { bubbles: true })); };
+        await open('main');
+        const loudest = async (db) => {
+            setDb(db);
+            await seekExact(2);
+            k.setPaused(false);
+            let peak = 0;
+            const start = performance.now();
+            while (performance.now() - start < 700) {
+                await sleep(16);
+                peak = Math.max(peak, ...k.audio.levels());
+            }
+            await pause();
+            return peak;
+        };
+        const at0 = await loudest(0);
+        const atMinus12 = await loudest(-12);
+        setDb(0);
+        const ratio = round(atMinus12 / at0, 3);
+        check(at0 > 0.01, 'the meters see the sound (the self-test is muted after them)', { at0 });
+        check(Math.abs(ratio - 0.251) < 0.08, '-12 dB on the fader: a quarter of the level on the meters', { at0, atMinus12, ratio });
+        return { at0: round(at0, 3), atMinus12: round(atMinus12, 3), ratio };
     });
 
     await step('a file that isn\'t media', async () => {
