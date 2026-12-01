@@ -31,9 +31,6 @@
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <pre id="stats" hidden></pre>
     <section id="keys" class="panel" role="dialog" aria-modal="true" aria-labelledby="keys-title" hidden>
-        <button type="button" id="keys-close" class="icon" title="Close (Esc)" aria-label="Close">
-            <svg viewBox="0 0 24 24"><path class="line thin" d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
-        </button>
         <h2 id="keys-title">Keys</h2>
         <dl>
             <dt><kbd>Space</kbd> <kbd>K</kbd></dt><dd>Play / pause</dd>
@@ -53,10 +50,7 @@
             <dt><kbd>O</kbd> <kbd>I</kbd> <kbd>?</kbd></dt><dd>Open / info / these keys</dd>
         </dl>
     </section>
-    <section id="about" class="panel" role="dialog" aria-modal="true" aria-labelledby="about-title" hidden>
-        <button type="button" id="about-close" class="icon" title="Close (Esc)" aria-label="Close">
-            <svg viewBox="0 0 24 24"><path class="line thin" d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
-        </button>
+    <section id="about" class="panel" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="about-title" hidden>
         <img src="snake.svg" class="snake" alt="">
         <h2 id="about-title">KAAPlay</h2>
         <p id="about-version"></p>

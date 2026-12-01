@@ -412,9 +412,7 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
     background: #17191e;  /* solid, as About's: a picture drawn natively under the page can't be blurred */
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
 }
-#keys h2 { margin: 0 0 10px; padding-right: 36px; font-size: 15px; }
-#keys-close { position: absolute; top: 6px; right: 6px; }
-#keys-close:focus:not(:focus-visible) { outline: none; }
+#keys h2 { margin: 0 0 10px; font-size: 15px; }
 #keys dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
 #keys dt { white-space: nowrap; }
 #keys dd { margin: 0; color: var(--muted); }
@@ -441,8 +439,7 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 #about dt { color: var(--muted); white-space: nowrap; }
 #about dd { margin: 0; overflow-wrap: anywhere; }
 #about .copyright { font-size: 12px; }
-#about-close { position: absolute; top: 8px; right: 8px; }
-#about-close:focus:not(:focus-visible) { outline: none; }
+#about:focus { outline: none; }
 
 /* --- In and out points on the seek bar --- */
 
