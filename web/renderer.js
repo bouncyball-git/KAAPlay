@@ -1,10 +1,16 @@
 // Draws C++'s YUV pictures with WebGL2: each plane is a texture, and the shader turns YUV into
-// RGB with the picture's own matrix (BT.601, 709 or 2020) and range (limited or full).
+// RGB with the picture's own matrix (BT.601, 709 or 2020) and range (limited or full). A bitmap
+// subtitle is a second texture blended over it.
 //
 // A picture's slot holds its planes one after another, rows without padding:
 //   planes 3: Y (w × h), U (cw × ch), V (cw × ch)
 //   planes 2: Y (w × h), UV interleaved (cw × ch, two samples each)  (NV12, P010)
 // bps 1: 8-bit samples; bps 2: 16-bit, sampled through EXT_texture_norm16.
+//
+// The GPU can be lost (a driver update or crash, too many contexts): everything is made again
+// when it comes back (setUp); until then nothing is drawn (renderer-host.js decides what next).
+
+import { yuvToRgb } from './color.js';
 
 const VERTEX = `#version 300 es
 out vec2 vUv;
@@ -14,7 +20,7 @@ void main() {
     gl_Position = vec4(p - 1.0, 0.0, 1.0);
 }`;
 
-const FRAGMENT = `#version 300 es
+const PICTURE = `#version 300 es
 precision highp float;
 uniform sampler2D uY;
 uniform sampler2D uU;
@@ -32,32 +38,16 @@ void main() {
     color = vec4(clamp(uMatrix * yuv, 0.0, 1.0), 1.0);
 }`;
 
-const COEFFICIENTS = { 601: [0.299, 0.114], 709: [0.2126, 0.0722], 2020: [0.2627, 0.0593] };
+const OVERLAY = `#version 300 es
+precision mediump float;
+uniform sampler2D uOverlay;
+in vec2 vUv;
+out vec4 color;
+void main() { color = texture(uOverlay, vUv); }`;
 
-// The column-major matrix and offset that take sampled YUV (0..1 of `depth` bits) to RGB.
-function yuvToRgb(matrix, fullRange, depth) {
-    const [kr, kb] = COEFFICIENTS[matrix] || COEFFICIENTS[709];
-    const kg = 1 - kr - kb;
-    const max = 2 ** depth - 1;
-    const unit = 2 ** (depth - 8);
-    const yOffset = fullRange ? 0 : (16 * unit) / max;
-    const yRange = fullRange ? 1 : (219 * unit) / max;
-    const cOffset = (128 * unit) / max;
-    const cRange = fullRange ? 1 : (224 * unit) / max;
-    const y = 1 / yRange;
-    const c = 1 / cRange;
-    return {
-        matrix: new Float32Array([
-            y, y, y,                                          // from Y
-            0, (-2 * kb * (1 - kb)) / kg * c, 2 * (1 - kb) * c,  // from U (Cb)
-            2 * (1 - kr) * c, (-2 * kr * (1 - kr)) / kg * c, 0,  // from V (Cr)
-        ]),
-        offset: new Float32Array([yOffset, cOffset, cOffset]),
-    };
-}
-
-export class Renderer {
-    constructor(canvas) {
+export class WebGLRenderer {
+    constructor(canvas, { onLost, onRestored } = {}) {
+        this.kind = 'webgl';
         this.canvas = canvas;
         const gl = canvas.getContext('webgl2', {
             alpha: false, antialias: false, depth: false, stencil: false,
@@ -65,8 +55,26 @@ export class Renderer {
         });
         if (!gl) throw new Error('WebGL2 is not available');
         this.gl = gl;
-        this.norm16 = gl.getExtension('EXT_texture_norm16');
+        this.lost = false;
+        canvas.addEventListener('webglcontextlost', (event) => {
+            event.preventDefault();  // so it can be restored
+            this.lost = true;
+            if (onLost) onLost();
+        });
+        canvas.addEventListener('webglcontextrestored', () => {
+            this.setUp();
+            this.lost = false;
+            if (onRestored) onRestored();
+        });
+        this.setUp();
+    }
 
+    get norm16() { return !!this.norm16Ext; }
+
+    // Programs, buffers and state: at the start and again after the context comes back.
+    setUp() {
+        const gl = this.gl;
+        this.norm16Ext = gl.getExtension('EXT_texture_norm16');
         const compile = (type, source) => {
             const shader = gl.createShader(type);
             gl.shaderSource(shader, source);
@@ -74,27 +82,39 @@ export class Renderer {
             if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
             return shader;
         };
-        const program = gl.createProgram();
-        gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX));
-        gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT));
-        gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-        gl.useProgram(program);
-        this.uniforms = {};
-        for (const name of ['uY', 'uU', 'uV', 'uSemiPlanar', 'uScale', 'uOffset', 'uMatrix']) {
-            this.uniforms[name] = gl.getUniformLocation(program, name);
-        }
-        gl.uniform1i(this.uniforms.uY, 0);
-        gl.uniform1i(this.uniforms.uU, 1);
-        gl.uniform1i(this.uniforms.uV, 2);
+        const link = (fragment, names) => {
+            const program = gl.createProgram();
+            gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX));
+            gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragment));
+            gl.linkProgram(program);
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+            const uniforms = {};
+            for (const name of names) uniforms[name] = gl.getUniformLocation(program, name);
+            return { program, uniforms };
+        };
+        this.picture = link(PICTURE, ['uY', 'uU', 'uV', 'uSemiPlanar', 'uScale', 'uOffset', 'uMatrix']);
+        this.overlay = link(OVERLAY, ['uOverlay']);
+        gl.useProgram(this.picture.program);
+        gl.uniform1i(this.picture.uniforms.uY, 0);
+        gl.uniform1i(this.picture.uniforms.uU, 1);
+        gl.uniform1i(this.picture.uniforms.uV, 2);
+        gl.useProgram(this.overlay.program);
+        gl.uniform1i(this.overlay.uniforms.uOverlay, 3);
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
         gl.bindVertexArray(gl.createVertexArray());
 
         this.textures = [];
-        this.planes = [];      // {width, height, components, format, type, bytes}
+        this.planes = [];
         this.layoutKey = '';
         this.colorKey = '';
         this.hasPicture = false;
+        this.subtitleTexture = null;
+        this.subtitleSize = '';
+        this.hasSubtitle = false;
+        this.framebuffer = null;
+        this.target = null;
+        this.targetSize = '';
     }
 
     // Makes textures for a new picture layout (size, planes, sample size).
@@ -104,7 +124,7 @@ export class Renderer {
         const sixteen = meta.bps === 2;
         const plane = (width, height, components) => ({
             width, height, components,
-            internal: sixteen ? (components === 1 ? this.norm16.R16_EXT : this.norm16.RG16_EXT)
+            internal: sixteen ? (components === 1 ? this.norm16Ext.R16_EXT : this.norm16Ext.RG16_EXT)
                               : (components === 1 ? gl.R8 : gl.RG8),
             format: components === 1 ? gl.RED : gl.RG,
             type: sixteen ? gl.UNSIGNED_SHORT : gl.UNSIGNED_BYTE,
@@ -124,24 +144,27 @@ export class Renderer {
             gl.texStorage2D(gl.TEXTURE_2D, 1, p.internal, p.width, p.height);
             return texture;
         });
-        gl.uniform1i(this.uniforms.uSemiPlanar, meta.planes === 2 ? 1 : 0);
+        gl.useProgram(this.picture.program);
+        gl.uniform1i(this.picture.uniforms.uSemiPlanar, meta.planes === 2 ? 1 : 0);
     }
 
     // Copies a picture into the textures. The slot can be handed back as soon as this returns.
     upload(bytes, meta) {
+        if (this.lost) return;
         const gl = this.gl;
-        if (meta.bps === 2 && !this.norm16) throw new Error('16-bit picture without EXT_texture_norm16');
+        if (meta.bps === 2 && !this.norm16Ext) throw new Error('16-bit picture without EXT_texture_norm16');
         const layoutKey = `${meta.w}x${meta.h}:${meta.cw}x${meta.ch}:${meta.planes}:${meta.bps}`;
         if (layoutKey !== this.layoutKey) {
             this.allocate(meta);
             this.layoutKey = layoutKey;
         }
+        gl.useProgram(this.picture.program);
         const colorKey = `${meta.matrix}:${meta.full}:${meta.depth}:${meta.scale}`;
         if (colorKey !== this.colorKey) {
             const { matrix, offset } = yuvToRgb(meta.matrix, meta.full, meta.depth);
-            gl.uniformMatrix3fv(this.uniforms.uMatrix, false, matrix);
-            gl.uniform3fv(this.uniforms.uOffset, offset);
-            gl.uniform1f(this.uniforms.uScale, meta.scale);
+            gl.uniformMatrix3fv(this.picture.uniforms.uMatrix, false, matrix);
+            gl.uniform3fv(this.picture.uniforms.uOffset, offset);
+            gl.uniform1f(this.picture.uniforms.uScale, meta.scale);
             this.colorKey = colorKey;
         }
         let offset = bytes.byteOffset;
@@ -157,20 +180,95 @@ export class Renderer {
         this.hasPicture = true;
     }
 
-    // Draws the last picture uploaded over the whole canvas.
-    draw() {
+    // The bitmap subtitle over the picture (decodeBitmapSubtitle's), or null for none.
+    setSubtitle(subtitle) {
+        if (this.lost) return;
         const gl = this.gl;
-        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        this.hasSubtitle = !!(subtitle && subtitle.rects.length);
+        if (!this.hasSubtitle) return;
+        const size = `${subtitle.width}x${subtitle.height}`;
+        gl.activeTexture(gl.TEXTURE3);
+        if (size !== this.subtitleSize) {
+            if (this.subtitleTexture) gl.deleteTexture(this.subtitleTexture);
+            this.subtitleTexture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, this.subtitleTexture);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, subtitle.width, subtitle.height);
+            this.subtitleSize = size;
+            this.clearPixels = new Uint8Array(subtitle.width * subtitle.height * 4);
+        }
+        gl.bindTexture(gl.TEXTURE_2D, this.subtitleTexture);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, subtitle.width, subtitle.height, gl.RGBA, gl.UNSIGNED_BYTE, this.clearPixels);
+        for (const r of subtitle.rects) {
+            const x = Math.max(0, Math.min(r.x, subtitle.width - r.w));
+            const y = Math.max(0, Math.min(r.y, subtitle.height - r.h));
+            if (r.w > subtitle.width || r.h > subtitle.height) continue;
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, r.w, r.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(r.rgba.buffer));
+        }
+    }
+
+    render(width, height) {
+        const gl = this.gl;
+        gl.viewport(0, 0, width, height);
         if (!this.hasPicture) {
             gl.clearColor(0, 0, 0, 1);
             gl.clear(gl.COLOR_BUFFER_BIT);
             return;
         }
+        gl.useProgram(this.picture.program);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (this.hasSubtitle) {
+            gl.useProgram(this.overlay.program);
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            gl.disable(gl.BLEND);
+        }
+    }
+
+    // Draws the last picture uploaded over the whole canvas.
+    draw() {
+        if (this.lost) return;
+        this.render(this.canvas.width, this.canvas.height);
+    }
+
+    // The picture (with its subtitle) at `width` × `height`, RGBA rows bottom first, into `out`
+    // (a Uint8Array of at least width × height × 4).
+    readback(width, height, out) {
+        if (this.lost) throw new Error('the GPU is lost');
+        const gl = this.gl;
+        const size = `${width}x${height}`;
+        if (size !== this.targetSize) {
+            if (this.target) gl.deleteTexture(this.target);
+            if (this.framebuffer) gl.deleteFramebuffer(this.framebuffer);
+            this.target = gl.createTexture();
+            gl.activeTexture(gl.TEXTURE4);
+            gl.bindTexture(gl.TEXTURE_2D, this.target);
+            gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+            this.framebuffer = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.target, 0);
+            this.targetSize = size;
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+        this.render(width, height);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
 
     clear() {
         this.hasPicture = false;
+        this.hasSubtitle = false;
         this.draw();
+    }
+
+    // The tests' way to lose the GPU on purpose, and get it back.
+    lose() {
+        const ext = this.gl.getExtension('WEBGL_lose_context');
+        if (ext) ext.loseContext();
+        return ext;
     }
 }

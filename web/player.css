@@ -287,3 +287,128 @@ body.fullscreen #fullscreen .i-exit { display: block; }
     pointer-events: none;
     white-space: pre;
 }
+
+/* --- Subtitles (text; bitmap ones are drawn with the picture) --- */
+
+#subtitle {
+    position: absolute;
+    left: 0;
+    right: 0;
+    padding: 0 6%;
+    text-align: center;
+    white-space: pre-line;
+    font: 600 var(--subtitle-size, 28px)/1.25 var(--font);
+    color: #fff;
+    text-shadow: 0 0 3px #000, 0 0 3px #000, 0 2px 4px #000;
+    pointer-events: none;
+    bottom: var(--subtitle-bottom, 40px);
+    transition: bottom 0.25s ease;
+    z-index: 1;
+}
+/* Above the controls while they show; back down when they fade out. */
+body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px), 104px); }
+#subtitle[hidden] { display: none; }
+
+/* --- Panels: the settings menu, the keys --- */
+
+.panel {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+    backdrop-filter: blur(8px);
+}
+.panel[hidden] { display: none; }
+
+#menu {
+    position: absolute;
+    right: 14px;
+    bottom: 62px;
+    width: 300px;
+    max-height: calc(100vh - 120px);
+    overflow-y: auto;
+    padding: 6px 0;
+    font-size: 13px;
+}
+#menu h3 {
+    margin: 8px 14px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+#menu .chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 12px 6px; }
+#menu button {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font: 13px var(--font);
+    cursor: pointer;
+}
+#menu .chips button { padding: 3px 8px; }
+#menu .item {
+    display: block;
+    width: calc(100% - 16px);
+    margin: 1px 8px;
+    padding: 6px 8px;
+    border-color: transparent;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+#menu button:hover { background: rgba(255, 255, 255, 0.1); }
+#menu button[aria-checked="true"] { border-color: var(--accent); color: #fff; background: rgba(76, 141, 255, 0.22); }
+#menu button:disabled { opacity: 0.4; cursor: default; }
+#menu .hint { padding: 0 14px 4px; color: var(--muted); font-size: 12px; }
+#menu-button[aria-expanded="true"] { color: var(--accent); }
+
+#keys {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 14px 20px 16px;
+    max-width: min(560px, 92vw);
+}
+#keys h2 { margin: 0 0 10px; font-size: 15px; }
+#keys dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
+#keys dt { white-space: nowrap; }
+#keys dd { margin: 0; color: var(--muted); }
+
+/* --- Badges, meters, in and out points --- */
+
+#badges { display: flex; gap: 6px; margin-left: 10px; }
+.badge {
+    padding: 1px 7px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+.badge[hidden] { display: none; }
+
+#meters { width: 8px; height: 24px; margin-left: 2px; }
+
+#seek .loop {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--in, 0) * 100%);
+    width: calc((var(--out, 0) - var(--in, 0)) * 100%);
+    background: rgba(255, 214, 10, 0.45);
+}
+#seek .loop[hidden] { display: none; }
+#seek .mark {
+    position: absolute;
+    top: 2px;
+    width: 2px;
+    height: 14px;
+    margin-left: -1px;
+    background: #ffd60a;
+}
+#seek .mark.in { left: calc(var(--in, 0) * 100%); }
+#seek .mark.out { left: calc(var(--out, 0) * 100%); }
+#seek .mark[hidden] { display: none; }

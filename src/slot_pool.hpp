@@ -36,6 +36,8 @@ public:
     // Any thread: waits for a free slot. False, without a slot, once `cancelled` returns true
     // (checked whenever the pool is woken, and at least every 20 ms).
     bool take(Slot& slot, uint64_t& generation, const std::function<bool()>& cancelled);
+    // Any thread: a free slot if there is one now; false otherwise (no waiting).
+    bool tryTake(Slot& slot, uint64_t& generation);
     // Any thread: a taken slot that won't be published after all.
     void giveBack(const Slot& slot, uint64_t generation);
     // Any thread: wakes every take() so it checks its `cancelled` again.

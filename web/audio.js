@@ -17,6 +17,16 @@ export class AudioOutput {
             });
             this.node.port.onmessage = (event) => this.onMessage(event.data);
             this.node.connect(this.gain);
+            // The meters' tap: each channel into an analyser, before the volume (the file's level).
+            const splitter = this.context.createChannelSplitter(2);
+            this.node.connect(splitter);
+            this.analysers = [0, 1].map((channel) => {
+                const analyser = this.context.createAnalyser();
+                analyser.fftSize = 1024;
+                splitter.connect(analyser, channel);
+                return analyser;
+            });
+            this.samples = new Float32Array(1024);
         });
         this.ready.catch((err) => console.error('KAAPlay: no audio output', err));
     }
@@ -55,7 +65,7 @@ export class AudioOutput {
         const id = this.nextId++;
         return new Promise((resolve) => {
             this.pending.set(id, { resolve, s: meta.s });
-            this.post({ type: 'chunk', id, s: meta.s, pts: meta.pts, data }, [data.buffer]);
+            this.post({ type: 'chunk', id, s: meta.s, pts: meta.pts, rate: meta.rate || 1, data }, [data.buffer]);
         });
     }
 
@@ -79,9 +89,18 @@ export class AudioOutput {
 
     pause() { this.post({ type: 'pause' }); }
 
+    // Silent: nothing is heard whatever the volume (KAAPlay --mute, the self-test); the meters
+    // still measure, the clock still runs. Silent until the app has said (configure).
+    setSilent(on) {
+        this.silent = on;
+        this.setVolume(this.volume ?? 1, this.muted ?? false);
+    }
+
     setVolume(volume, muted) {
+        this.volume = volume;
+        this.muted = muted;
         // Perceived loudness grows about with the square of the amplitude.
-        const value = muted ? 0 : volume * volume;
+        const value = muted || this.silent !== false ? 0 : volume * volume;
         this.gain.gain.setTargetAtTime(value, this.context.currentTime, 0.015);
     }
 
@@ -101,8 +120,26 @@ export class AudioOutput {
     time() {
         const clock = this.clock;
         if (!clock || clock.s !== this.serial) return null;
-        const elapsed = this.audibleTime() - clock.frame / this.context.sampleRate;
+        if (clock.flushed) return clock.pts;
+        const elapsed = (this.audibleTime() - clock.frame / this.context.sampleRate) * (clock.rate || 1);
         return clock.pts + (clock.moving ? elapsed : Math.min(elapsed, 0));
+    }
+
+    // Whether the media time moves now (playing, and sound to play).
+    moving() { return !!this.clock && this.clock.s === this.serial && this.clock.moving; }
+
+    // The peak level of each channel just played, 0..1: [left, right].
+    levels() {
+        if (!this.analysers) return [0, 0];
+        return this.analysers.map((analyser) => {
+            analyser.getFloatTimeDomainData(this.samples);
+            let peak = 0;
+            for (let i = 0; i < this.samples.length; i++) {
+                const v = Math.abs(this.samples[i]);
+                if (v > peak) peak = v;
+            }
+            return peak;
+        });
     }
 
     // Played to the end of what it was given.

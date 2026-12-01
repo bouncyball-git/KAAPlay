@@ -49,6 +49,15 @@ bool SlotPool::take(Slot& slot, uint64_t& generation, const std::function<bool()
     }
 }
 
+bool SlotPool::tryTake(Slot& slot, uint64_t& generation) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (free_.empty()) return false;
+    slot = free_.front();
+    free_.pop_front();
+    generation = generation_;
+    return true;
+}
+
 void SlotPool::giveBack(const Slot& slot, uint64_t generation) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (generation != generation_) return;  // the stream was replaced: the slot is gone with it

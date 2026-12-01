@@ -1,38 +1,61 @@
 // KAAPlay's page: shows C++'s pictures at their time and plays its sound.
 //
 // C++ (src/player.cpp) decodes ahead and publishes into two uniapi streams:
-//   "video"  one YUV picture a slot, meta {s, pts, w, h, ...}   (renderer.js draws them)
-//   "audio"  stereo float chunks, meta {s, pts, n}              (audio.js plays them)
-// Holding a slot (a pending promise) is what keeps C++ from running further ahead.
+//   "video"  one YUV picture a slot, meta {s, pts, w, h, ...}; a bitmap subtitle that starts on a
+//            picture after it in the same slot (meta.sub)                (renderer.js draws them)
+//   "audio"  stereo float chunks, meta {s, pts, n, rate}                  (audio.js plays them)
+// Holding a slot (a pending promise) is what keeps C++ from running further ahead. Text subtitles
+// come as "subtitle" events, ahead of their time (subtitles.js).
 //
 // The sound is the clock: each display refresh shows the latest picture whose time has come.
 // Without sound, a wall clock starts at the first picture. Every item carries a serial (`s`); a
-// new file or a seek starts a new one, and whatever carries an older serial is dropped.
+// new file, a seek, a step or another speed starts a new one, and whatever carries an older
+// serial is dropped.
 
 import { AudioOutput } from './audio.js';
-import { Renderer } from './renderer.js';
+import { decodeBitmapSubtitle } from './color.js';
+import { RendererHost } from './renderer-host.js';
+import { TextSubtitles } from './subtitles.js';
 
 const app = uniapi.connect({ page: 'player' });
 const $ = (id) => document.getElementById(id);
 
-const canvas = $('video');
-const renderer = new Renderer(canvas);
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+
+const host = new RendererHost($('video'), {
+    onChange: () => {
+        layout();
+        refreshPicture();
+    },
+    onNotice: (text) => toast(text),
+});
 const audio = new AudioOutput();
+const subtitles = new TextSubtitles($('subtitle'));
 
 const state = {
     serial: 0,
     info: null,              // the open file, from "opened"
+    config: null,            // configure()'s answer
     paused: false,
     ended: false,
     eofSerial: -1,
     startTime: 0,            // where the current serial starts
     pendingTarget: 0,        // the latest seek asked for (its serial may not be known yet)
-    frames: [],              // pictures waiting for their time: {pts, bytes, meta, release}
+    frames: [],              // pictures waiting for their time: {pts, bytes, meta, sub, release}
     drawnSerial: -1,         // a picture of the current serial has been drawn
     lastPts: 0,
+    lastMeta: null,
     aspect: 16 / 9,
     wall: { pts: 0, at: 0, running: false },
     endingSince: 0,
+    speed: 1,
+    stepped: false,          // paused on a picture reached by stepping: time is its pts
+    stepPts: 0,
+    loop: { in: null, out: null },
+    loopSeeking: false,
+    repeat: false,
+    reopenPaused: null,      // opening the same file again with other tracks: stay paused?
+    exporting: false,
     fullscreen: false,
     volume: Number(localStorage.getItem('kaaplay.volume') ?? 1),
     muted: localStorage.getItem('kaaplay.muted') === '1',
@@ -63,7 +86,9 @@ function startSerial(serial, start) {
 app.stream('video', (bytes, meta) => {
     if (meta.s < state.serial) return undefined;  // stale: the slot goes straight back
     if (meta.s > state.serial) startSerial(meta.s, state.pendingTarget);
-    return new Promise((resolve) => state.frames.push({ pts: meta.pts, bytes, meta, release: resolve }));
+    // A subtitle in the slot is copied out now: the slot goes back once the picture is drawn.
+    const sub = meta.sub !== undefined ? decodeBitmapSubtitle(bytes, meta.sub) : undefined;
+    return new Promise((resolve) => state.frames.push({ pts: meta.pts, bytes, meta, sub, release: resolve }));
 });
 
 app.stream('audio', (bytes, meta) => {
@@ -74,18 +99,19 @@ app.stream('audio', (bytes, meta) => {
 
 app.on('opened', (info) => {
     state.info = info;
-    state.pendingTarget = 0;
-    startSerial(info.s, 0);
+    state.pendingTarget = info.start || 0;
+    startSerial(info.s, info.start || 0);
     state.eofSerial = -1;
-    state.lastPts = 0;
+    state.lastPts = info.start || 0;
+    state.stepped = false;
     state.stats.drawn = 0;
     state.stats.dropped = 0;
     state.stats.hw = false;
-    renderer.clear();
-    if (info.video) {
-        const { width, height } = info.video;
-        state.aspect = width / height;
-    }
+    const reopened = state.reopenPaused !== null;
+    if (!reopened) clearLoop();  // (the same file with other tracks keeps its points)
+    host.renderer.clear();
+    subtitles.reset(info.token);
+    if (info.video) state.aspect = info.video.width / info.video.height;
     document.body.classList.remove('empty');
     document.body.classList.toggle('audio', !info.video);
     $('audio-only').hidden = !!info.video;
@@ -97,39 +123,93 @@ app.on('opened', (info) => {
     $('seek').classList.toggle('disabled', !(info.duration > 0 && info.seekable));
     $('seek').setAttribute('aria-valuemax', String(Math.round(info.duration || 0)));
     layout();
-    setPaused(false);
+    setPaused(reopened ? state.reopenPaused : false);
+    state.reopenPaused = null;
+    if (!$('menu').hidden) renderMenu();
     wakeControls();
 });
 
 app.on('eof', ({ s }) => { state.eofSerial = s; });
+app.on('subtitle', (event) => subtitles.add(event));
 
 app.on('error', ({ message, name }) => {
+    state.reopenPaused = null;
+    closed();  // (C++ stopped the file that was playing before it tried this one)
     toast(name ? `Can't play ${name}: ${message}` : message, true);
 });
 
-app.on('closed', () => {
+app.on('closed', () => closed());
+
+function closed() {
     state.info = null;
     for (const frame of state.frames) frame.release();
     state.frames = [];
-    renderer.clear();
+    host.renderer.clear();
+    subtitles.reset(null);
+    clearLoop();
     document.body.classList.add('empty');
     document.body.classList.remove('audio', 'playing', 'ended');
     $('audio-only').hidden = true;
     $('title').textContent = '';
+}
+
+app.on('export', ({ progress }) => {
+    if (state.exporting) toast(`Exporting… ${Math.round(progress * 100)} %`, false, 60000);
+});
+
+const savedWaiters = [];
+app.on('saved', (result) => {
+    if (result.path) toast(`Saved ${result.path}`);
+    else toast(`Can't save the frame: ${result.error}`, true);
+    savedWaiters.splice(0).forEach((resolve) => resolve(result));
 });
 
 // Tell C++ what this page can do; it opens a file given on the command line once it knows.
 app.ready.then(async () => {
     await audio.ready.catch(() => {});
-    state.config = await app.native.configure({ sampleRate: audio.sampleRate, norm16: !!renderer.norm16 });
+    state.config = await app.native.configure({ sampleRate: audio.sampleRate, norm16: !!host.norm16 });
+    audio.setSilent(!!state.config.mute);
+    // #if TESTS
+    if (state.config.selftest) {
+        const { runSelfTest } = await import('./selftest.js');
+        runSelfTest(window.kaaplay, state.config.selftest);
+    }
+    // #endif
 });
 
 // --- The clock and the picture loop ------------------------------------------------------------
 
 function clockNow() {
+    if (state.stepped) return state.stepPts;
     if (hasAudio()) return audio.time();  // null until the sound of this serial has started
     const wall = state.wall;
-    return wall.running ? wall.pts + (performance.now() - wall.at) / 1000 : wall.pts;
+    return wall.running ? wall.pts + ((performance.now() - wall.at) / 1000) * state.speed : wall.pts;
+}
+
+function showFrame(frame) {
+    try {
+        host.renderer.upload(frame.bytes, frame.meta);
+        if (frame.sub !== undefined) host.renderer.setSubtitle(frame.sub);
+    } finally {
+        frame.release();
+    }
+    if (Math.abs(frame.meta.aspect - state.aspect) > 0.001) {
+        state.aspect = frame.meta.aspect;
+        layout();
+    }
+    host.renderer.draw();
+    state.drawnSerial = frame.meta.s;
+    state.lastPts = frame.pts;
+    state.lastMeta = frame.meta;
+    state.stats.drawn++;
+    state.stats.hw = frame.meta.hw;
+}
+
+// A picture passed over: its subtitle still counts (it may start or end the one shown).
+function skipFrame(frame) {
+    if (frame.sub !== undefined) host.renderer.setSubtitle(frame.sub);
+    frame.release();
+    state.stats.dropped++;
 }
 
 function tick(now) {
@@ -138,48 +218,43 @@ function tick(now) {
     stats.lastTick = now;
 
     const frames = state.frames;
-    let pick = null;
     if (state.drawnSerial !== state.serial) {
-        // The first picture after opening or seeking shows at once, even paused.
-        pick = frames.shift() || null;
-        if (pick && !hasAudio()) state.wall = { pts: pick.pts, at: now, running: !state.paused };
-    } else {
+        // The first picture after opening, seeking or stepping shows at once, even paused.
+        const first = frames.shift();
+        if (first) {
+            if (!hasAudio()) state.wall = { pts: first.pts, at: now, running: !state.paused };
+            if (state.stepped) state.stepPts = first.pts;
+            showFrame(first);
+        }
+    } else if (!state.paused) {
         const t = clockNow();
         if (t !== null) {
             // The latest picture due by the middle of the coming refresh; older ones are skipped.
-            const due = t + Math.min(stats.frameMs, 50) / 2000;
+            const due = t + (Math.min(stats.frameMs, 50) / 2000) * state.speed;
+            let pick = null;
             while (frames.length && frames[0].pts <= due) {
-                if (pick) {
-                    pick.release();
-                    stats.dropped++;
-                }
+                if (pick) skipFrame(pick);
                 pick = frames.shift();
             }
+            if (pick) showFrame(pick);
+            checkLoop(t);
         }
     }
-    if (pick) {
-        try {
-            renderer.upload(pick.bytes, pick.meta);
-        } finally {
-            pick.release();
-        }
-        if (Math.abs(pick.meta.aspect - state.aspect) > 0.001) {
-            state.aspect = pick.meta.aspect;
-            layout();
-        }
-        renderer.draw();
-        state.drawnSerial = pick.meta.s;
-        state.lastPts = pick.pts;
-        stats.drawn++;
-        stats.hw = pick.meta.hw;
-    }
-
     checkEnded(now);
     updateTime();
+    subtitles.update(state.info ? currentTime() : null);
+    drawMeters();
+}
+
+function checkLoop(t) {
+    const { in: a, out: b } = state.loop;
+    if (a === null || b === null || state.loopSeeking || t < b) return;
+    state.loopSeeking = true;
+    seek(a, true).finally(() => { state.loopSeeking = false; });
 }
 
 function checkEnded(now) {
-    if (!state.info || state.ended || state.eofSerial !== state.serial) {
+    if (!state.info || state.ended || state.paused || state.eofSerial !== state.serial) {
         state.endingSince = 0;
         return;
     }
@@ -189,6 +264,11 @@ function checkEnded(now) {
     } else if (!state.endingSince) {
         state.endingSince = now;
     } else if (now - state.endingSince > 150) {
+        state.endingSince = 0;
+        if (state.repeat) {
+            seek(state.loop.in ?? 0, true);
+            return;
+        }
         state.ended = true;
         state.paused = true;
         audio.pause();
@@ -208,6 +288,14 @@ setInterval(() => {
     if (now - state.stats.lastTick > 200) tick(now);
 }, 100);
 
+// C++ decodes while hidden only as fast as this clock goes (src/player.cpp, waitForClock).
+setInterval(() => {
+    if (!state.info) return;
+    const moving = !state.paused && (hasAudio() ? audio.moving() : state.wall.running);
+    app.emit('clock', { t: currentTime(), rate: state.speed, moving });
+}, 250);
+document.addEventListener('visibilitychange', () => app.native.hidden(document.hidden).catch(() => {}));
+
 // --- Playback control --------------------------------------------------------------------------
 
 function currentTime() {
@@ -219,13 +307,18 @@ function currentTime() {
 
 function setPaused(paused) {
     if (!state.info) return;
+    const now = performance.now();
     if (!paused && state.ended) {
         state.ended = false;
-        seek(0, true);
+        seek(state.loop.in ?? 0, true);
+    } else if (!paused && state.stepped) {
+        // Stepping showed a picture the sound isn't at: play on from that picture.
+        const at = state.stepPts;
+        state.stepped = false;
+        seek(at, true);
     }
-    const now = performance.now();
     if (!hasAudio()) {
-        const pts = clockNow();
+        const pts = clockNow() ?? state.lastPts;
         state.wall = { pts, at: now, running: !paused && state.drawnSerial === state.serial };
     }
     state.paused = paused;
@@ -243,12 +336,185 @@ async function seek(seconds, exact) {
     const target = Math.max(0, end > 0 ? Math.min(seconds, end - 0.05) : seconds);
     state.pendingTarget = target;
     state.ended = false;
+    state.stepped = false;
     const serial = await app.native.seek(target, exact);
     if (serial) startSerial(serial, target);
     if (!state.paused) audio.play();
 }
 
 const seekBy = (delta) => seek(currentTime() + delta, true);
+
+// One picture on or back. On: the next picture C++ already sent, if there is one; otherwise (and
+// back) C++ finds it, from its step cache when it can.
+async function step(direction) {
+    if (!state.info || !hasVideo()) return;
+    if (!state.paused) setPaused(true);
+    if (direction > 0 && state.drawnSerial === state.serial && state.frames.length) {
+        const next = state.frames.shift();
+        state.stepped = true;
+        state.stepPts = next.pts;
+        showFrame(next);
+        return;
+    }
+    const from = state.drawnSerial === state.serial ? state.lastPts : currentTime();
+    const result = await app.native.step(direction, from);
+    if (!result.s) return;
+    state.pendingTarget = result.pts;
+    state.stepped = true;
+    state.stepPts = result.pts;
+    startSerial(result.s, result.pts);
+}
+
+async function setSpeed(rate) {
+    rate = Math.min(4, Math.max(0.25, rate));
+    if (rate === state.speed) return;
+    const at = currentTime();
+    state.speed = rate;
+    updateBadges();
+    toast(`Speed ${formatSpeed(rate)}`);
+    if (!state.info) return;
+    state.pendingTarget = at;
+    const serial = await app.native.speed(rate, at);
+    if (serial) startSerial(serial, at);
+    if (!state.paused) audio.play();
+}
+
+function stepSpeed(direction) {
+    const index = SPEEDS.findIndex((s) => s >= state.speed - 1e-6);
+    const next = SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, (index < 0 ? SPEEDS.length - 1 : index) + direction))];
+    setSpeed(next);
+}
+
+const formatSpeed = (rate) => `${Number(rate.toFixed(2))}×`;
+
+// --- Tracks ------------------------------------------------------------------------------------
+
+function trackLabel(track) {
+    const parts = [track.title, track.language, track.codec];
+    if (track.channels) parts.push(`${track.channels} ch`);
+    return parts.filter(Boolean).join(' · ') || `Track ${track.index}`;
+}
+
+// Opens the file again with these tracks (-2: none) where it is now.
+async function selectTracks(audioIndex, subtitleIndex) {
+    if (!state.info) return;
+    state.reopenPaused = state.paused;
+    await app.native.tracks(audioIndex, subtitleIndex, currentTime());
+}
+
+const currentSubtitle = () => (state.info && state.info.subtitleTrack >= 0 ? state.info.subtitleTrack : -2);
+const currentAudio = () => (state.info && state.info.audioTrack >= 0 ? state.info.audioTrack : -2);
+
+function cycleAudio() {
+    const tracks = state.info ? state.info.tracks.audio : [];
+    if (tracks.length < 2) {
+        toast(tracks.length ? 'This file has one audio track' : 'This file has no audio');
+        return;
+    }
+    const at = tracks.findIndex((t) => t.index === state.info.audioTrack);
+    const next = tracks[(at + 1) % tracks.length];
+    toast(`Audio: ${trackLabel(next)}`);
+    selectTracks(next.index, currentSubtitle());
+}
+
+function cycleSubtitles() {
+    const tracks = state.info ? state.info.tracks.subtitles : [];
+    if (!tracks.length) {
+        toast('This file has no subtitles');
+        return;
+    }
+    const options = [-2, ...tracks.map((t) => t.index)];
+    const next = options[(options.indexOf(currentSubtitle()) + 1) % options.length];
+    const track = tracks.find((t) => t.index === next);
+    toast(track ? `Subtitles: ${trackLabel(track)}` : 'Subtitles off');
+    selectTracks(currentAudio(), next);
+}
+
+// --- In and out points, repeat -----------------------------------------------------------------
+
+function setLoopPoint(which, at = currentTime()) {
+    if (!state.info) return;
+    state.loop[which] = at;
+    const { in: a, out: b } = state.loop;
+    if (a !== null && b !== null && b <= a) state.loop[which === 'in' ? 'out' : 'in'] = null;  // (crossed: the other goes)
+    toast(`${which === 'in' ? 'In' : 'Out'} point ${formatTime(at, true)}`);
+    updateLoopMarks();
+}
+
+function clearLoop() {
+    state.loop = { in: null, out: null };
+    updateLoopMarks();
+}
+
+function toggleRepeat() {
+    state.repeat = !state.repeat;
+    toast(state.repeat ? 'Repeat on' : 'Repeat off');
+    updateBadges();
+}
+
+function updateLoopMarks() {
+    const seekBar = $('seek');
+    const end = duration();
+    const { in: a, out: b } = state.loop;
+    const fraction = (t) => (end > 0 ? Math.min(1, Math.max(0, t / end)) : 0);
+    if (a !== null) seekBar.style.setProperty('--in', fraction(a).toFixed(5));
+    if (b !== null) seekBar.style.setProperty('--out', fraction(b).toFixed(5));
+    seekBar.querySelector('.mark.in').hidden = a === null;
+    seekBar.querySelector('.mark.out').hidden = b === null;
+    seekBar.querySelector('.loop').hidden = a === null || b === null;
+    updateBadges();
+}
+
+function updateBadges() {
+    $('speed-badge').hidden = state.speed === 1;
+    $('speed-badge').textContent = formatSpeed(state.speed);
+    $('loop-badge').hidden = state.loop.in === null || state.loop.out === null;
+    $('repeat-badge').hidden = !state.repeat;
+}
+
+// --- Saving a frame, exporting a range ---------------------------------------------------------
+
+// The picture shown, with its subtitle, at the video's own size, read back from the renderer into
+// C++'s sink, which encodes it as PNG. `path` skips the dialog (the self-test's).
+async function saveFrame(path = '') {
+    const meta = state.lastMeta;
+    if (!state.info || !hasVideo() || !meta) {
+        toast('No picture to save');
+        return null;
+    }
+    const { w, h } = meta;
+    await app.native.stillSink(w, h);
+    const sink = app.sink('still');
+    const slot = await sink.acquire();
+    host.renderer.readback(w, h, slot.bytes);
+    const stem = state.info.name.replace(/\.[^.]+$/, '');
+    const saved = new Promise((resolve) => savedWaiters.push(resolve));
+    sink.publish(slot, w * h * 4, { w, h, name: `${stem} ${formatTime(state.lastPts, true).replace(/:/g, '.')}`, path });
+    return saved;
+}
+
+async function exportRange(path = '') {
+    const { in: a, out: b } = state.loop;
+    if (!state.info) return null;
+    if (a === null || b === null) {
+        toast('Set an in point ([) and an out point (]) first');
+        return null;
+    }
+    state.exporting = true;
+    try {
+        const result = await app.native.exportRange(a, b, path);
+        if (result) toast(`Exported ${result.path}`);
+        else toast('Export cancelled');
+        return result;
+    } catch (err) {
+        toast(`Can't export: ${err.message || err}`, true);
+        return null;
+    } finally {
+        state.exporting = false;
+    }
+}
+
+// --- Other actions -----------------------------------------------------------------------------
 
 async function openFile(path) {
     try {
@@ -278,9 +544,17 @@ function setVolume(volume, muted = state.muted) {
     mute.title = state.muted ? 'Unmute (M)' : 'Mute (M)';
 }
 
+// The renderer changed (the GPU came back, or drawing moved to the CPU): its picture is gone, so
+// a paused player asks for the one it was showing again.
+function refreshPicture() {
+    if (!state.info || !hasVideo()) return;
+    if (state.paused) seek(state.stepped ? state.stepPts : currentTime(), true);
+}
+
 // --- Layout and display ------------------------------------------------------------------------
 
-// Fits the picture into the window at its aspect ratio, drawn at the screen's own pixels.
+// Fits the picture into the window at its aspect ratio, drawn at the screen's own pixels; the
+// text subtitles sit in its lower part.
 function layout() {
     const stage = $('stage');
     const width = stage.clientWidth;
@@ -291,6 +565,7 @@ function layout() {
         h = height;
         w = height * state.aspect;
     }
+    const canvas = host.canvas;
     canvas.style.width = `${w}px`;
     canvas.style.height = `${h}px`;
     const scale = window.devicePixelRatio || 1;
@@ -299,30 +574,34 @@ function layout() {
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
         canvas.width = pixelWidth;
         canvas.height = pixelHeight;
-        renderer.draw();
+        host.renderer.draw();
     }
+    const bottom = (height - h) / 2;
+    stage.style.setProperty('--subtitle-bottom', `${Math.round(bottom + h * 0.06)}px`);
+    stage.style.setProperty('--subtitle-size', `${Math.max(14, Math.round(h * 0.05))}px`);
 }
 new ResizeObserver(layout).observe($('stage'));
 
-function formatTime(seconds) {
+function formatTime(seconds, fraction = false) {
     if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
     const s = Math.floor(seconds);
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
     const sec = String(s % 60).padStart(2, '0');
-    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+    const tail = fraction ? `.${String(Math.floor((seconds - s) * 1000)).padStart(3, '0')}` : '';
+    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}${tail}` : `${m}:${sec}${tail}`;
 }
 
-let shownSecond = -1;
+let shownTime = '';
 let shownProgress = -1;
 function updateTime() {
     if (!state.info) return;
     const t = seekBar.dragging ? seekBar.time : currentTime();
-    const second = Math.floor(t);
-    if (second !== shownSecond) {
-        shownSecond = second;
-        $('current').textContent = formatTime(t);
-        $('seek').setAttribute('aria-valuenow', String(second));
+    const text = formatTime(t, state.stepped);
+    if (text !== shownTime) {
+        shownTime = text;
+        $('current').textContent = text;
+        $('seek').setAttribute('aria-valuenow', String(Math.floor(t)));
     }
     const end = duration();
     const progress = end > 0 ? Math.min(1, Math.max(0, t / end)) : 0;
@@ -343,13 +622,43 @@ function updatePlayState() {
 }
 
 let toastTimer = 0;
-function toast(text, isError = false) {
+function toast(text, isError = false, ms = 0) {
     const element = $('toast');
     element.textContent = text;
     element.classList.toggle('error', isError);
     element.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { element.hidden = true; }, isError ? 6000 : 1500);
+    toastTimer = setTimeout(() => { element.hidden = true; }, ms || (isError ? 6000 : 1500));
+}
+
+// Two level bars (left, right), dBFS from -60 to 0, with a peak that falls back slowly.
+const meterPeaks = [0, 0];
+function drawMeters() {
+    const canvas = $('meters');
+    const scale = window.devicePixelRatio || 1;
+    const width = Math.round(8 * scale);
+    const height = Math.round(24 * scale);
+    if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+    }
+    const context = canvas.getContext('2d');
+    context.clearRect(0, 0, width, height);
+    if (!hasAudio()) return;
+    const levels = state.paused ? [0, 0] : audio.levels();
+    const bar = Math.floor(width / 2) - Math.round(scale);
+    levels.forEach((level, channel) => {
+        const db = level > 0 ? 20 * Math.log10(level) : -60;
+        const fill = Math.max(0, Math.min(1, (db + 60) / 60));
+        meterPeaks[channel] = Math.max(fill, meterPeaks[channel] - 0.01);
+        const x = channel * (bar + Math.round(scale) * 2);
+        context.fillStyle = 'rgba(255,255,255,0.18)';
+        context.fillRect(x, 0, bar, height);
+        context.fillStyle = db > -3 ? '#ff5a5a' : db > -12 ? '#ffd60a' : '#4cd97b';
+        context.fillRect(x, height * (1 - fill), bar, height * fill);
+        context.fillStyle = '#fff';
+        context.fillRect(x, Math.round(height * (1 - meterPeaks[channel])), bar, Math.max(1, Math.round(scale)));
+    });
 }
 
 // --- Controls that hide while playing ----------------------------------------------------------
@@ -360,7 +669,9 @@ function wakeControls() {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
         const overControls = document.querySelector('#controls:hover');
-        if (state.info && !state.paused && !overControls && !seekBar.dragging) document.body.classList.add('idle');
+        if (state.info && !state.paused && !overControls && !seekBar.dragging && $('menu').hidden) {
+            document.body.classList.add('idle');
+        }
     }, 2500);
 }
 document.addEventListener('pointermove', wakeControls);
@@ -419,6 +730,92 @@ const endDrag = (event) => {
 seekBar.element.addEventListener('pointerup', endDrag);
 seekBar.element.addEventListener('pointercancel', endDrag);
 
+// --- The settings menu -------------------------------------------------------------------------
+
+function renderMenu() {
+    const menu = $('menu');
+    menu.replaceChildren();
+    const section = (title) => {
+        const h = document.createElement('h3');
+        h.textContent = title;
+        menu.append(h);
+    };
+    const button = (label, checked, action, className = 'item', disabled = false) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = className;
+        b.textContent = label;
+        b.setAttribute('role', 'menuitemradio');
+        b.setAttribute('aria-checked', String(!!checked));
+        b.disabled = disabled;
+        b.addEventListener('click', () => {
+            action();
+            setTimeout(renderMenu, 0);
+        });
+        return b;
+    };
+    const chips = (items) => {
+        const row = document.createElement('div');
+        row.className = 'chips';
+        row.append(...items);
+        menu.append(row);
+    };
+
+    section('Speed');
+    chips(SPEEDS.map((s) => button(formatSpeed(s), Math.abs(s - state.speed) < 1e-6, () => setSpeed(s), '')));
+
+    const info = state.info;
+    if (info) {
+        section('Audio');
+        if (!info.tracks.audio.length) menu.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'None' }));
+        for (const t of info.tracks.audio) {
+            menu.append(button(trackLabel(t), t.index === info.audioTrack, () => selectTracks(t.index, currentSubtitle())));
+        }
+        section('Subtitles');
+        menu.append(button('Off', info.subtitleTrack < 0, () => selectTracks(currentAudio(), -2)));
+        for (const t of info.tracks.subtitles) {
+            menu.append(button(trackLabel(t), t.index === info.subtitleTrack, () => selectTracks(currentAudio(), t.index)));
+        }
+        section('In and out');
+        const { in: a, out: b } = state.loop;
+        chips([
+            button(a === null ? 'Set in [' : `In ${formatTime(a)}`, a !== null, () => setLoopPoint('in'), ''),
+            button(b === null ? 'Set out ]' : `Out ${formatTime(b)}`, b !== null, () => setLoopPoint('out'), ''),
+            button('Clear \\', false, clearLoop, '', a === null && b === null),
+            button('Repeat R', state.repeat, toggleRepeat, ''),
+        ]);
+        section('Save');
+        menu.append(button('Save frame as PNG…   Ctrl+S', false, () => { closeMenu(); saveFrame(); }, 'item', !hasVideo()));
+        menu.append(button('Export in–out range…   Ctrl+E', false, () => { closeMenu(); exportRange(); }, 'item',
+                           a === null || b === null || state.exporting));
+    }
+    section('Help');
+    menu.append(button('Keys   ?', false, () => { closeMenu(); toggleKeys(true); }));
+}
+
+function openMenu() {
+    renderMenu();
+    $('menu').hidden = false;
+    $('menu-button').setAttribute('aria-expanded', 'true');
+    wakeControls();
+}
+
+function closeMenu() {
+    $('menu').hidden = true;
+    $('menu-button').setAttribute('aria-expanded', 'false');
+}
+
+$('menu-button').addEventListener('click', (event) => {
+    event.stopPropagation();
+    if ($('menu').hidden) openMenu();
+    else closeMenu();
+});
+document.addEventListener('pointerdown', (event) => {
+    if (!$('menu').hidden && !event.target.closest('#menu, #menu-button')) closeMenu();
+});
+
+function toggleKeys(on = $('keys').hidden) { $('keys').hidden = !on; }
+
 // --- Buttons, the picture, the keyboard --------------------------------------------------------
 
 $('play').addEventListener('click', togglePause);
@@ -430,16 +827,17 @@ $('fullscreen').addEventListener('click', () => toggleFullscreen());
 $('mute').addEventListener('click', () => setVolume(state.volume || 1, !state.muted));
 $('volume').addEventListener('input', (event) => setVolume(Number(event.target.value), false));
 $('info').addEventListener('click', () => toggleStats());
+$('keys').addEventListener('click', () => toggleKeys(false));
 
 // A click on the picture plays or pauses; a double click toggles full screen instead.
 let clickTimer = 0;
 $('stage').addEventListener('click', (event) => {
-    if (event.target.closest('button') || !state.info) return;
+    if (event.target.closest('button, .panel') || !state.info) return;
     clearTimeout(clickTimer);
     clickTimer = setTimeout(togglePause, 220);
 });
 $('stage').addEventListener('dblclick', (event) => {
-    if (event.target.closest('button')) return;
+    if (event.target.closest('button, .panel')) return;
     clearTimeout(clickTimer);
     toggleFullscreen();
 });
@@ -463,7 +861,10 @@ document.addEventListener('keydown', (event) => {
         wakeControls();
     };
     if (event.ctrlKey) {
-        if (key.toLowerCase() === 'o') { handled(); openFile(); }
+        const k = key.toLowerCase();
+        if (k === 'o') { handled(); openFile(); }
+        else if (k === 's') { handled(); saveFrame(); }
+        else if (k === 'e') { handled(); exportRange(); }
         return;
     }
     switch (key) {
@@ -472,13 +873,29 @@ document.addEventListener('keydown', (event) => {
         case 'ArrowRight': handled(); seekBy(event.shiftKey ? 1 : 5); break;
         case 'j': case 'J': handled(); seekBy(-10); break;
         case 'l': case 'L': handled(); seekBy(10); break;
+        case ',': case '<': handled(); step(-1); break;
+        case '.': case '>': handled(); step(1); break;
+        case '-': case '_': handled(); stepSpeed(-1); break;
+        case '=': case '+': handled(); stepSpeed(1); break;
+        case 'Backspace': handled(); setSpeed(1); break;
+        case '[': handled(); setLoopPoint('in'); break;
+        case ']': handled(); setLoopPoint('out'); break;
+        case '\\': handled(); clearLoop(); toast('In and out cleared'); break;
+        case 'r': case 'R': handled(); toggleRepeat(); break;
+        case 'a': case 'A': handled(); cycleAudio(); break;
+        case 'c': case 'C': handled(); cycleSubtitles(); break;
         case 'ArrowUp': handled(); setVolume(state.volume + 0.05, false); toast(`Volume ${Math.round(state.volume * 100)}%`); break;
         case 'ArrowDown': handled(); setVolume(state.volume - 0.05, false); toast(`Volume ${Math.round(state.volume * 100)}%`); break;
         case 'm': case 'M': handled(); setVolume(state.volume || 1, !state.muted); toast(state.muted ? 'Muted' : 'Sound on'); break;
         case 'f': case 'F': handled(); toggleFullscreen(); break;
-        case 'Escape': if (state.fullscreen) { handled(); toggleFullscreen(false); } break;
+        case 'Escape':
+            if (!$('menu').hidden) { handled(); closeMenu(); }
+            else if (!$('keys').hidden) { handled(); toggleKeys(false); }
+            else if (state.fullscreen) { handled(); toggleFullscreen(false); }
+            break;
         case 'o': case 'O': handled(); openFile(); break;
         case 'i': case 'I': handled(); toggleStats(); break;
+        case '?': handled(); toggleKeys(); break;
         case 'Home': handled(); seek(0, true); break;
         case 'End': handled(); seek(duration() - 1, true); break;
         default:
@@ -526,16 +943,23 @@ function renderStats() {
                 `Audio   ${a.codec} ${a.sampleRate} Hz · ${a.channels} ch → ${a.outputRate} Hz stereo`,
                 `Output  ${(audio.latency() * 1000).toFixed(0)} ms latency · ${audio.queuedChunks()} chunks queued`);
         }
+        if (info.subtitle) lines.push('', `Subs    ${info.subtitle.codec} (${info.subtitle.bitmap ? 'bitmap' : 'text'})`);
         lines.push('',
-            `Clock   ${currentTime().toFixed(3)} s (${hasAudio() ? 'audio' : 'wall'})`);
+            `Clock   ${currentTime().toFixed(3)} s (${hasAudio() ? 'audio' : 'wall'}) · ${formatSpeed(state.speed)}`);
     }
-    lines.push(`Frames  ${app.capabilities && app.capabilities.sharedMemory ? 'shared memory' : 'fetch'} · refresh ${(1000 / state.stats.frameMs).toFixed(0)} Hz`);
+    lines.push(`Frames  ${app.capabilities && app.capabilities.sharedMemory ? 'shared memory' : 'fetch'} · refresh ${(1000 / state.stats.frameMs).toFixed(0)} Hz`,
+               `Draw    ${host.kind === 'webgl' ? 'GPU (WebGL2)' : 'CPU'}`);
     $('stats').textContent = lines.join('\n');
 }
 
 setVolume(state.volume, state.muted);
 updatePlayState();
+updateBadges();
 layout();
 
-// For the developer tools (--devtools, F12): the player's insides.
-window.kaaplay = { app, state, audio, renderer, seek, setPaused, clockNow };
+// For the developer tools (--devtools, F12) and the self-test: the player's insides.
+window.kaaplay = {
+    app, state, audio, host, subtitles,
+    seek, step, setPaused, setSpeed, selectTracks, cycleAudio, cycleSubtitles, setLoopPoint, clearLoop,
+    toggleRepeat, saveFrame, exportRange, openFile, clockNow, currentTime, refreshPicture,
+};

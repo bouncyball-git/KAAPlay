@@ -8,6 +8,7 @@
 <body class="empty">
 <main id="stage">
     <canvas id="video"></canvas>
+    <div id="subtitle" hidden></div>
 
     <section id="welcome" class="center-card">
         <div class="logo" aria-hidden="true">
@@ -16,7 +17,7 @@
         <h1>KAAPlay</h1>
         <p>Drop a video or audio file here, or</p>
         <button type="button" id="welcome-open" class="primary">Open file…</button>
-        <p class="hint"><kbd>O</kbd> open · <kbd>Space</kbd> play/pause · <kbd>F</kbd> full screen · <kbd>I</kbd> info</p>
+        <p class="hint"><kbd>O</kbd> open · <kbd>Space</kbd> play/pause · <kbd>F</kbd> full screen · <kbd>?</kbd> all keys</p>
     </section>
 
     <section id="audio-only" class="center-card" hidden>
@@ -29,6 +30,25 @@
 
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <pre id="stats" hidden></pre>
+    <section id="keys" class="panel" hidden>
+        <h2>Keys</h2>
+        <dl>
+            <dt><kbd>Space</kbd> <kbd>K</kbd></dt><dd>Play / pause</dd>
+            <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back / forward 5 s (<kbd>Shift</kbd> 1 s)</dd>
+            <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd>Back / forward 10 s</dd>
+            <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>One frame back / on (pauses)</dd>
+            <dt><kbd>-</kbd> <kbd>=</kbd> <kbd>Backspace</kbd></dt><dd>Slower / faster / normal speed</dd>
+            <dt><kbd>[</kbd> <kbd>]</kbd> <kbd>\</kbd></dt><dd>In point / out point (loops between) / clear</dd>
+            <dt><kbd>R</kbd></dt><dd>Repeat the file</dd>
+            <dt><kbd>A</kbd> <kbd>C</kbd></dt><dd>Next audio track / subtitles</dd>
+            <dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>M</kbd></dt><dd>Volume / mute</dd>
+            <dt><kbd>F</kbd> <kbd>Esc</kbd></dt><dd>Full screen / leave it</dd>
+            <dt><kbd>0</kbd>–<kbd>9</kbd> <kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to 0 %–90 %, start, end</dd>
+            <dt><kbd>Ctrl</kbd>+<kbd>S</kbd></dt><dd>Save the frame as PNG</dd>
+            <dt><kbd>Ctrl</kbd>+<kbd>E</kbd></dt><dd>Export the in–out range (no re-encoding)</dd>
+            <dt><kbd>O</kbd> <kbd>I</kbd> <kbd>?</kbd></dt><dd>Open / info / these keys</dd>
+        </dl>
+    </section>
 </main>
 
 <header id="topbar">
@@ -36,8 +56,11 @@
 </header>
 
 <footer id="controls">
+    <div id="menu" class="panel" role="menu" hidden></div>
     <div id="seek" role="slider" tabindex="-1" aria-label="Position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-        <div class="track"><div class="fill"></div></div>
+        <div class="track"><div class="loop" hidden></div><div class="fill"></div></div>
+        <div class="mark in" hidden title="In point"></div>
+        <div class="mark out" hidden title="Out point"></div>
         <div class="thumb"></div>
         <div class="tooltip" hidden></div>
     </div>
@@ -59,9 +82,14 @@
                 <svg class="i-muted" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="cross" d="M16.5 9.5l5 5m0-5l-5 5"/></svg>
             </button>
             <input type="range" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Volume" title="Volume (↑ ↓)">
+            <canvas id="meters" width="8" height="24" title="Level" aria-hidden="true"></canvas>
         </div>
         <span id="time"><span id="current">0:00</span><span class="sep"> / </span><span id="duration">0:00</span></span>
+        <span id="badges"><span id="speed-badge" class="badge" hidden></span><span id="loop-badge" class="badge" hidden>A–B</span><span id="repeat-badge" class="badge" hidden>Repeat</span></span>
         <span class="spacer"></span>
+        <button type="button" id="menu-button" class="icon" title="Settings" aria-label="Settings" aria-haspopup="menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1L11 21h4l.4-2.7a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+        </button>
         <button type="button" id="info" class="icon" title="Info (I)" aria-label="Info">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" class="ring"/><path d="M11 10.5h2V17h-2zM11 7h2v2h-2z"/></svg>
         </button>

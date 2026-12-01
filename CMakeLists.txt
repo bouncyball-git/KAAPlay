@@ -23,7 +23,7 @@ else()
 endif()
 
 # --- FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample) ----------------
-set(KAAPLAY_FFMPEG_LIBS avformat avcodec avutil swscale swresample)
+set(KAAPLAY_FFMPEG_LIBS avformat avcodec avfilter avutil swscale swresample)
 if(WIN32)
     # A folder holding include/, lib/*.lib and bin/*.dll (an FFmpeg "shared" build). Empty: the
     # LGPL shared build of FFmpeg 8.1 from BtbN/FFmpeg-Builds is downloaded once into the build folder.
@@ -47,7 +47,7 @@ if(WIN32)
     file(GLOB KAAPLAY_FFMPEG_DLLS "${FFMPEG_ROOT}/bin/*.dll")
 else()
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
+    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavfilter libavutil libswscale libswresample)
     add_library(kaaplay_ffmpeg INTERFACE)
     target_link_libraries(kaaplay_ffmpeg INTERFACE PkgConfig::FFMPEG)
 endif()
@@ -55,7 +55,20 @@ endif()
 # --- The player ---------------------------------------------------------------------------
 find_package(Threads REQUIRED)
 
-add_executable(kaaplay WIN32 src/main.cpp src/player.cpp src/slot_pool.cpp)
+# The self-test (KAAPlay --selftest=<folder>, .\build.ps1 test): in development builds (ON), not
+# in a final release (OFF: build.ps1 -Final). OFF leaves out its C++ (KAAPLAY_TESTS) and embeds
+# web/ without its "// #if TESTS" regions and "// #file TESTS" files (cmake/strip_tests.cmake).
+option(KAAPLAY_TESTS "The self-test in the program (OFF: a final release without it)" ON)
+option(KAAPLAY_EMBED_WEB "Compile web/ into the program (OFF serves it from the source folder: edit and press F5)" ON)
+if(NOT KAAPLAY_TESTS AND NOT KAAPLAY_EMBED_WEB)
+    message(FATAL_ERROR "KAAPLAY_TESTS=OFF needs KAAPLAY_EMBED_WEB=ON (served from the source folder, the page has its tests)")
+endif()
+
+add_executable(kaaplay WIN32 src/main.cpp src/player.cpp src/slot_pool.cpp src/tempo.cpp src/export.cpp)
+if(KAAPLAY_TESTS)
+    target_sources(kaaplay PRIVATE src/testing.cpp)
+    target_compile_definitions(kaaplay PRIVATE KAAPLAY_TESTS)
+endif()
 target_link_libraries(kaaplay PRIVATE uniapi kaaplay_ffmpeg Threads::Threads)
 set_target_properties(kaaplay PROPERTIES OUTPUT_NAME KAAPlay RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_compile_definitions(kaaplay PRIVATE KAAPLAY_VERSION="${PROJECT_VERSION}")
@@ -67,9 +80,32 @@ else()
     target_compile_options(kaaplay PRIVATE -Wall -Wextra)
 endif()
 
-option(KAAPLAY_EMBED_WEB "Compile web/ into the program (OFF serves it from the source folder: edit and press F5)" ON)
+set(web_dir "${CMAKE_CURRENT_SOURCE_DIR}/web")
+if(NOT KAAPLAY_TESTS)
+    # A final build embeds a copy of web/ without its tests, kept up to date at every build.
+    set(web_stage "${CMAKE_BINARY_DIR}/web-final")
+    set(strip_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake/strip_tests.cmake")
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${web_dir}" "-DSTAGE=${web_stage}" -P "${strip_script}"
+                    RESULT_VARIABLE strip_result)
+    if(NOT strip_result EQUAL 0)
+        message(FATAL_ERROR "web/ without its tests: cmake/strip_tests.cmake failed")
+    endif()
+    file(GLOB_RECURSE web_sources CONFIGURE_DEPENDS "${web_dir}/*")
+    add_custom_command(
+        OUTPUT "${CMAKE_BINARY_DIR}/web-final.stamp"
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${web_dir}" "-DSTAGE=${web_stage}" -P "${strip_script}"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/web-final.stamp"
+        DEPENDS ${web_sources} "${strip_script}"
+        COMMENT "web/ without its tests (a final build)"
+        VERBATIM)
+    set(web_dir "${web_stage}")
+endif()
 if(KAAPLAY_EMBED_WEB)
-    uniapi_embed(kaaplay kaaplay_web "${CMAKE_CURRENT_SOURCE_DIR}/web")
+    uniapi_embed(kaaplay kaaplay_web "${web_dir}")
+    if(NOT KAAPLAY_TESTS)
+        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/uniapi_embed_kaaplay_web.cpp" APPEND
+                           DEPENDS "${CMAKE_BINARY_DIR}/web-final.stamp")
+    endif()
     target_compile_definitions(kaaplay PRIVATE KAAPLAY_EMBED_WEB)
 else()
     target_compile_definitions(kaaplay PRIVATE KAAPLAY_WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web")

@@ -2,13 +2,16 @@
 
 // Player: opens a media file with FFmpeg and streams its decoded pictures and sound to the page.
 //
-//   demux thread      reads packets, hands them to the decoders' queues; seeks
-//   video thread      decodes (hardware where it can), writes planar YUV into "video" stream slots
-//   audio thread      decodes, resamples to stereo float at the page's rate, into "audio" slots
+//   demux thread      reads packets, hands them to the decoders' queues; seeks; decodes subtitles
+//   video thread      decodes (hardware where it can), writes planar YUV into "video" stream slots,
+//                     a bitmap subtitle that starts on a picture after it in the same slot
+//   audio thread      decodes, resamples to stereo float at the page's rate, changes the tempo at
+//                     another speed, into "audio" slots
 //
 // The page owns presentation: its AudioWorklet plays the sound and is the clock, and it shows each
-// picture at its time on the display's refresh. Everything published carries a serial: open() and
-// seek() start a new one, so the page (and the threads here) drop what belongs to an older one.
+// picture at its time on the display's refresh. Everything published carries a serial: open(),
+// seek(), step() and setSpeed() start a new one, so the page (and the threads here) drop what
+// belongs to an older one. Text subtitles go to the page as events, ahead of their time.
 //
 // Every public method runs on the UI thread.
 
@@ -28,6 +31,14 @@ struct PlayerOptions {
     std::string hwdec = "auto";
 };
 
+// What to open, and where.
+struct OpenRequest {
+    std::string path;
+    double start = 0;        // seconds; > 0 starts with an exact seek there
+    int audioStream = -1;    // the file's stream index; -1: the best one; -2: none
+    int subtitleStream = -1; // -1: the one marked default (or forced), if any; -2: none
+};
+
 class Player {
 public:
     Player(uniapi::App& app, PlayerOptions options);
@@ -43,19 +54,40 @@ public:
     void pageGone();
 
     // Opens a file (or URL) and starts sending it; "opened" or "error" follows as an event.
-    void open(const std::string& path);
+    void open(const OpenRequest& request);
+    void open(const std::string& path) { open(OpenRequest{path}); }
+    // Opens the same file again with other tracks, at `at` seconds.
+    void selectTracks(int audioStream, int subtitleStream, double at);
     // Stops playback and forgets the file.
     void close();
     // Moves to `seconds`; exact decodes up to that very picture, otherwise the keyframe before it
     // is shown (fast, for dragging the seek bar). Returns the new serial (0: nothing open).
     int seek(double seconds, bool exact);
+    // One picture on (+1) or back (-1) from the picture at `from`: from the step cache when it
+    // holds it (at once, no decoding), else by an exact seek that fills the cache with the
+    // pictures before it (so stepping back again is instant). {s, pts, cached}.
+    uniapi::json step(int direction, double from);
+    // Plays at `rate` (0.25 to 4; the sound keeps its pitch) from `at`. Returns the new serial.
+    int setSpeed(double rate, double at);
+    double speed() const { return speed_; }
+    // Nothing is shown (the page hidden, the window minimised): pictures are decoded (reference
+    // pictures only) to keep up with the clock, but not converted or sent.
+    void setHidden(bool hidden);
+    // The page's clock (media seconds, the speed it moves at, and whether it moves), for the
+    // decoders while hidden.
+    void setClock(double seconds, double rate, bool moving);
 
-    const std::string& path() const { return path_; }
+    const std::string& path() const { return request_.path; }
+    // The open video's size (0 when none), for the still sink.
+    int videoWidth() const;
+    int videoHeight() const;
 
 private:
     struct Session;
     void sessionReady(uint64_t id);
     void sessionFailed(uint64_t id, const std::string& message);
+    void stopSession();
+    void publishPendingStep();
 
     uniapi::App& app_;
     PlayerOptions options_;
@@ -67,9 +99,14 @@ private:
     int sampleRate_ = 0;
     bool norm16_ = false;
     bool configured_ = false;
-    std::string path_;
-    std::string pendingPath_;  // opened once the page has configured
+    double speed_ = 1;
+    OpenRequest request_;       // the open file (path empty: none)
+    OpenRequest pending_;       // opened once the page has configured
     int refillTimer_ = 0;
+    // A picture from the step cache waiting for a free slot: {session, serial}, the picture's
+    // bytes and meta (see step()).
+    struct PendingStep;
+    std::unique_ptr<PendingStep> pendingStep_;
 };
 
 }  // namespace kaa

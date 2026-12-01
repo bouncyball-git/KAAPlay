@@ -50,7 +50,9 @@ there, otherwise from GitHub.
 
 ```
 .\build.ps1                 # configure + build into build\  (first time: downloads FFmpeg 8.1 LGPL, ~40 MB)
+.\build.ps1 test            # build, then run the self-test (silent; see Testing)
 .\build.ps1 run -- C:\Videos\clip.mkv
+.\build.ps1 -Final          # a release without the self-test, into build-final\
 .\build.ps1 clean build -Config Debug
 ```
 
@@ -59,51 +61,109 @@ To use another build, pass `-DFFMPEG_ROOT=<folder with include\, lib\, bin\>` to
 DLLs are copied next to `KAAPlay.exe`.
 
 Linux and macOS: FFmpeg's development packages are found through pkg-config
-(`libavformat-dev libavcodec-dev libswscale-dev libswresample-dev`), then `cmake -S . -B build
-&& cmake --build build`. These platforms haven't been tried yet.
+(`libavformat-dev libavcodec-dev libavfilter-dev libswscale-dev libswresample-dev`), then
+`cmake -S . -B build && cmake --build build`. These platforms haven't been tried yet.
 
 ## Using it
 
 ```
-KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--devtools] [--remote-debugging-port=9222]
+KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--mute] [--devtools] [--remote-debugging-port=9222]
 ```
 
 Files can also be dropped on the window or opened with **O**. The window remembers where it was.
+The settings button (gear) has the speed, the audio and subtitle tracks, the in and out points,
+repeat, and saving; **?** lists the keys:
 
 | Key | |
 |---|---|
 | Space, K | play / pause (a click on the picture too) |
 | ← / → | back / forward 5 s (Shift: 1 s) |
 | J / L | back / forward 10 s |
+| , / . | one frame back / on (pauses; stepping back again is instant, from the step cache) |
+| - / = / Backspace | slower / faster (0.25× to 4×, the sound keeps its pitch) / normal speed |
+| [ / ] / \ | in point / out point (plays round between them) / clear |
+| R | repeat the file (or the in–out range) |
+| A / C | next audio track / next subtitles (and off) |
 | ↑ / ↓, mouse wheel | volume |
 | M | mute |
 | F, double click | full screen (Esc leaves it) |
 | 0–9 | jump to 0 %–90 % |
 | Home / End | start / end |
-| I | info: codecs, decoder, frame rate, skipped pictures, clock |
+| Ctrl+S | save the frame shown (with its subtitle) as PNG, at the video's size |
+| Ctrl+E | export the in–out range into a new file: packets copied, no re-encoding |
+| I | info: codecs, decoder, frame rate, skipped pictures, clock, renderer |
 | O, Ctrl+O | open |
 
 Dragging the seek bar uses keyframe seeks while moving. When you let go, it seeks to the exact
 picture.
 
-`--devtools` enables F12. In the console, `kaaplay` holds the player's state.
-`--remote-debugging-port` lets tools drive the page over the DevTools protocol.
+- **Subtitles.** Bitmap subtitles (PGS, DVB, DVD) travel in the video slot right after the
+  picture they start on, and are drawn over it on the GPU. Text subtitles (SubRip, ASS, WebVTT,
+  mov_text) come as events ahead of their time and show as text over the picture; ASS styling is
+  dropped. A track marked default or forced is chosen at the start. An exact seek first reads
+  the subtitles of the 10 s before its target, so one that began earlier still shows.
+- **The level meters** next to the volume show the file's level (before the volume).
+- **Hidden or minimised**: no pictures are converted or sent, and only reference pictures are
+  decoded, kept level with the sound by the page's clock; the sound goes on.
+- **The GPU lost** (a driver crash or update): the picture comes back when the GPU does; lost
+  three times in a minute, or not back within 3 s, drawing moves to the CPU (slower, same colours).
+- **Exporting a range** starts at the keyframe at or before the in point (stream copy can't cut
+  between keyframes) and keeps every stream the container can hold.
+
+`--mute` plays nothing audible without touching the saved volume. `--devtools` enables F12; in
+the console, `kaaplay` holds the player's state and functions. `--remote-debugging-port` lets
+tools drive the page over the DevTools protocol.
+
+## Testing
+
+`.\build.ps1 test` runs `KAAPlay --selftest=build\selftest`: the program writes its own test
+clips with FFmpeg's encoders (`src/testing.cpp`: MPEG-2 with B-frames, AAC, a DVD and a SubRip
+track; FFV1 10-bit; ProRes 4:2:2 10-bit; 641×361 4:4:4; FLAC; a broken file), then the page
+(`web/selftest.js`) plays them through every feature, silently, with its own profile. Each
+picture carries its frame number as blocks, so the test reads back from the GPU which picture is
+shown. It checks:
+
+- sync (the sound's clock minus the shown picture's time), at 1×, 2× and 0.5×;
+- the pixels against FFmpeg's own conversion of the same picture, on the GPU, after the GPU was
+  lost and restored, and on the CPU renderer; 8-bit, 10-bit, 4:2:2, 4:4:4, odd sizes;
+- exact seeks and frame stepping (the frame number shown), pause, in–out looping, repeat, the end;
+- bitmap and text subtitles at their times, switching tracks;
+- the saved PNG (read back by FFmpeg: the picture shown) and the exported range (its streams and
+  length);
+- hidden playback, an unreadable file, and scrubbing and switching files quickly.
+
+It writes `report.json` (every step's measurements) and `summary.txt`; the exit code is 0 when
+every step passed. A final build (`-Final`, CMake `-DKAAPLAY_TESTS=OFF`) has none of it: the C++
+is left out, and `web/` is embedded without its `// #if TESTS` regions and `// #file TESTS`
+files (`cmake/strip_tests.cmake`, from MLVRaw Lab).
+
+Measured here (RTX-class GPU, WebView2 158): sync within ±8 ms (0.1 ms on average) at 25 fps;
+pixels within 1 of FFmpeg's on 99 % of the picture (GPU), mean difference 0.03; exact seeks
+45–60 ms; a step back that needs decoding 45 ms, from the cache 30–35 ms.
 
 ## Layout
 
 ```
-src/main.cpp        the app: window, what the page can call, command line
-src/player.cpp      Player and its Session: demux, decode, hardware, conversion, seeking
+src/main.cpp        the app: window, what the page can call, command line, saving and exporting
+src/player.cpp      Player and its Session: demux, decode, hardware, conversion, seeking, subtitles,
+                    the step cache, speed, hidden playback
+src/tempo.cpp       speed without changing pitch (FFmpeg's atempo filter)
+src/export.cpp      the in–out range copied into a new file; PNG encoding
 src/slot_pool.cpp   hands uniapi stream slots (UI thread only) to the decoder threads
-web/player.js       the page: streams, clock, picture loop, controls
-web/renderer.js     WebGL2 YUV renderer
-web/audio.js        AudioContext, worklet and the clock
+src/testing.cpp     the self-test's clips and reference decoding (development builds)
+web/player.js       the page: streams, clock, picture loop, controls, menu
+web/renderer.js     WebGL2 YUV renderer, subtitle overlay, readback
+web/renderer-cpu.js the CPU renderer; renderer-host.js picks one and handles a lost GPU
+web/color.js        YUV to RGB matrices; bitmap subtitles out of a slot
+web/subtitles.js    text subtitles by the clock
+web/audio.js        AudioContext, worklet, the clock and the meters
 web/audio-worklet.js  the sound output (audio thread)
+web/selftest.js     the self-test (development builds)
 ```
 
 ## Not done yet
 
-- Subtitles, and choosing among audio or video tracks (the best of each is played).
 - HDR tone mapping (PQ and HLG play, but washed out), and rotation metadata.
+- ASS styling (positions, fonts, karaoke): text subtitles show as plain text.
 - More than two channels: everything is mixed down to stereo.
 - Cover art in audio files is not shown.

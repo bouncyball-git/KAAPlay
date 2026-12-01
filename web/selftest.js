@@ -1,0 +1,494 @@
+// #file TESTS
+// The self-test: KAAPlay --selftest=<folder> (development builds). C++ makes the test clips
+// (src/testing.cpp) and this page plays them through everything the player does, checking each
+// step by what it measures: the picture's pixels against FFmpeg's own conversion, the frame's
+// number read back from the picture, the clock against the pictures shown, the files written.
+// Silent throughout. The report goes to <folder>/report.json and summary.txt; the program's
+// exit code is 0 when every step passed.
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class Failure extends Error {
+    constructor(message, details) {
+        super(message);
+        this.details = details;
+    }
+}
+
+function check(condition, message, details) {
+    if (!condition) throw new Failure(message, details);
+}
+
+async function waitFor(predicate, ms, what) {
+    const start = performance.now();
+    while (!predicate()) {
+        if (performance.now() - start > ms) throw new Failure(`timed out after ${ms} ms waiting for ${what}`);
+        await sleep(5);
+    }
+    return performance.now() - start;
+}
+
+const round = (value, digits = 2) => Number(value.toFixed(digits));
+
+export async function runSelfTest(k, config) {
+    const { app, state } = k;
+    const clips = config.clips;
+    const steps = [];
+    const report = { version: state.config.version, folder: config.folder, steps, renderer: k.host.kind };
+    const hasAudio = () => !!(state.info && state.info.audio);
+
+    async function step(name, run) {
+        const start = performance.now();
+        try {
+            const details = await run();
+            steps.push({ name, ok: true, ms: Math.round(performance.now() - start), details: details ?? null });
+        } catch (err) {
+            steps.push({ name, ok: false, ms: Math.round(performance.now() - start), error: String(err.message || err),
+                         details: err.details ?? null });
+        }
+    }
+
+    // --- Helpers ---
+
+    async function open(name) {
+        const path = clips[name];
+        const before = state.info ? state.info.token : null;
+        await k.openFile(path);
+        await waitFor(() => state.info && state.info.path === path && state.info.token !== before, 8000, `${name} to open`);
+        if (state.info.video) await waitFor(() => state.drawnSerial === state.serial, 4000, `${name}'s first picture`);
+        return state.info;
+    }
+
+    async function seekExact(seconds) {
+        await k.seek(seconds, true);
+        await waitFor(() => state.drawnSerial === state.serial, 4000, `the picture at ${seconds} s`);
+        await sleep(30);
+    }
+
+    async function pause() {
+        k.setPaused(true);
+        await sleep(60);
+    }
+
+    function readback() {
+        const { w, h } = state.lastMeta;
+        const pixels = new Uint8Array(w * h * 4);
+        k.host.renderer.readback(w, h, pixels);
+        return { w, h, pixels };
+    }
+
+    // The frame's number from the picture's 12 blocks (rows are bottom first in a readback).
+    function frameNumber({ w, h, pixels }) {
+        const cell = Math.max(4, Math.round((32 * w) / 1280));
+        const y = h - 1 - Math.round((h * 436) / 720);
+        let n = 0;
+        for (let bit = 0; bit < 12; bit++) {
+            const x = bit * cell + (cell >> 1);
+            const o = (y * w + x) * 4;
+            const luma = 0.2126 * pixels[o] + 0.7152 * pixels[o + 1] + 0.0722 * pixels[o + 2];
+            if (luma > 128) n |= 1 << bit;
+        }
+        return n;
+    }
+
+    // The picture shown against FFmpeg's conversion of the same one: the mean difference over every
+    // pixel, and over flat areas only (where chroma upsampling and filtering can't differ).
+    async function compareWithFFmpeg(path, seconds, label) {
+        const ref = await app.native.testReference(path, seconds);
+        check(!ref.error, `FFmpeg couldn't decode the reference: ${ref.error}`);
+        check(Math.abs(ref.pts - state.lastPts) < 0.002, 'the page shows another picture than FFmpeg decoded',
+              { page: state.lastPts, ffmpeg: ref.pts });
+        const { w, h, pixels } = readback();
+        check(w === ref.w && h === ref.h, 'sizes differ', { page: [w, h], ffmpeg: [ref.w, ref.h] });
+        const rgb = ref.rgb;
+        let sum = 0;
+        let flatSum = 0;
+        let flatCount = 0;
+        let max = 0;
+        const histogram = new Uint32Array(256);
+        for (let y = 0; y < h; y++) {
+            const row = h - 1 - y;  // readback rows are bottom first
+            for (let x = 0; x < w; x++) {
+                const o = (row * w + x) * 4;
+                const r = (y * w + x) * 3;
+                let d = 0;
+                for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(pixels[o + c] - rgb[r + c]));
+                sum += d;
+                histogram[d]++;
+                if (d > max) max = d;
+                // flat: the reference's neighbours 2 pixels around are within 2 of it
+                if (x >= 2 && y >= 2 && x < w - 2 && y < h - 2) {
+                    let flat = true;
+                    for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) {
+                        const n = ((y + dy) * w + x + dx) * 3;
+                        for (let c = 0; c < 3 && flat; c++) flat = Math.abs(rgb[n + c] - rgb[r + c]) <= 2;
+                    }
+                    if (flat) {
+                        flatSum += d;
+                        flatCount++;
+                    }
+                }
+            }
+        }
+        let p99 = 0;
+        for (let seen = 0, target = w * h * 0.99; p99 < 255 && seen + histogram[p99] < target; p99++) seen += histogram[p99];
+        const result = { label, mean: round(sum / (w * h), 3), flatMean: round(flatSum / Math.max(1, flatCount), 3), p99, max,
+                         frame: frameNumber({ w, h, pixels }) };
+        check(result.flatMean < 2 && result.mean < 4 && p99 <= 16, `${label}: the picture differs from FFmpeg's`, result);
+        return result;
+    }
+
+    // Audio clock minus the shown picture's time, at each picture shown, for `ms`.
+    async function measureSync(ms) {
+        const samples = [];
+        const start = performance.now();
+        let drawn = state.stats.drawn;
+        const dropped = state.stats.dropped;
+        const clock0 = k.clockNow();
+        while (performance.now() - start < ms) {
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            const t = k.clockNow();
+            if (state.stats.drawn !== drawn && t !== null) {
+                drawn = state.stats.drawn;
+                samples.push(t - state.lastPts);
+            }
+        }
+        const seconds = (performance.now() - start) / 1000;
+        const avg = samples.reduce((a, b) => a + b, 0) / Math.max(1, samples.length);
+        return {
+            pictures: samples.length,
+            fps: round(samples.length / seconds, 1),
+            avgMs: round(avg * 1000, 1),
+            worstMs: round(Math.max(...samples.map(Math.abs), 0) * 1000, 1),
+            dropped: state.stats.dropped - dropped,
+            clockRate: round((k.clockNow() - clock0) / seconds, 3),
+        };
+    }
+
+    // --- The steps ---
+
+    await step('start', async () => {
+        check(state.config.mute, 'the self-test must be silent');
+        check(k.host.kind === 'webgl', 'drawing on the CPU from the start: no WebGL2', { kind: k.host.kind });
+        return { renderer: k.host.kind, sharedMemory: !!(app.capabilities && app.capabilities.sharedMemory),
+                 sampleRate: k.audio.sampleRate };
+    });
+
+    await step('open main.mkv', async () => {
+        const info = await open('main');
+        check(info.video && info.video.codec === 'mpeg2video' && info.video.width === 1280, 'video', info.video);
+        check(info.audio && info.audio.codec === 'aac', 'audio', info.audio);
+        check(info.tracks.subtitles.length === 2, 'two subtitle tracks', info.tracks.subtitles);
+        check(info.subtitle && info.subtitle.bitmap, 'the default (DVD, bitmap) track chosen', info.subtitle);
+        check(Math.abs(info.duration - 8) < 0.2, 'duration', info.duration);
+        return { video: info.video, audio: info.audio, subtitle: info.subtitle };
+    });
+
+    await step('playback in sync', async () => {
+        await sleep(1200);
+        const sync = await measureSync(2000);
+        check(sync.fps > 22 && sync.fps < 28, '25 pictures a second', sync);
+        check(Math.abs(sync.avgMs) < 6 && sync.worstMs < 25, 'pictures within a few ms of the sound', sync);
+        check(Math.abs(sync.clockRate - 1) < 0.05, 'the clock runs at 1×', sync);
+        return { ...sync, hardware: state.stats.hw };
+    });
+
+    await step('pixels match FFmpeg (GPU)', async () => {
+        await pause();
+        await seekExact(5);
+        const result = await compareWithFFmpeg(clips.main, 5, 'main @5s');
+        check(result.frame === 125, 'the frame shown is number 125', result);
+        return result;
+    });
+
+    await step('exact seeks', async () => {
+        const out = [];
+        for (const t of [2, 6.48, 0.2, 7, 3.333]) {
+            const start = performance.now();
+            await seekExact(t);
+            const ms = Math.round(performance.now() - start);
+            const expected = Math.floor(t * 25 + 1e-6);
+            const frame = frameNumber(readback());
+            out.push({ t, frame, expected, ms });
+            check(frame === expected, `seek to ${t}: frame ${frame}, not ${expected}`, out);
+        }
+        return out;
+    });
+
+    await step('pause holds', async () => {
+        const before = k.currentTime();
+        await sleep(500);
+        const after = k.currentTime();
+        check(Math.abs(after - before) < 0.001, 'the clock moved while paused', { before, after });
+        return { before: round(before, 3), after: round(after, 3) };
+    });
+
+    await step('frame stepping', async () => {
+        await seekExact(3);
+        const seen = [];
+        const stepOnce = async (direction) => {
+            const start = performance.now();
+            const serial = state.serial;
+            const drawn = state.stats.drawn;
+            await k.step(direction);
+            await waitFor(() => state.stats.drawn !== drawn && state.drawnSerial === state.serial, 4000, 'the stepped picture');
+            await sleep(20);
+            const frame = frameNumber(readback());
+            seen.push({ direction, frame, ms: Math.round(performance.now() - start), newSerial: state.serial !== serial });
+            return frame;
+        };
+        const expect = [[-1, 74], [-1, 73], [-1, 72], [1, 73], [1, 74], [1, 75], [1, 76]];
+        for (const [direction, frame] of expect) {
+            const got = await stepOnce(direction);
+            check(got === frame, `step ${direction > 0 ? 'on' : 'back'}: frame ${got}, not ${frame}`, seen);
+        }
+        check(Math.abs(k.currentTime() - 76 / 25) < 0.002, 'the time shown is the picture\'s', { t: k.currentTime() });
+        // The first step back decodes from the keyframe; the next ones come from the cache.
+        const cachedBack = seen.slice(1, 3).every((s) => s.ms < 80);
+        check(cachedBack, 'stepping back again should be instant (the step cache)', seen);
+        return seen;
+    });
+
+    await step('play on after stepping', async () => {
+        k.setPaused(false);
+        await sleep(800);
+        const sync = await measureSync(1000);
+        check(Math.abs(sync.avgMs) < 6 && sync.fps > 22, 'in sync again', sync);
+        return sync;
+    });
+
+    await step('speed 2× and 0.5× (sound keeps time)', async () => {
+        const result = {};
+        for (const rate of [2, 0.5]) {
+            await k.seek(1, true);
+            await k.setSpeed(rate);
+            await sleep(700);
+            const sync = await measureSync(1500);
+            result[rate] = sync;
+            check(Math.abs(sync.clockRate - rate) < 0.08 * rate, `the clock at ${rate}×`, sync);
+            check(Math.abs(sync.avgMs) < 25 * Math.max(1, rate), `pictures with the sound at ${rate}×`, sync);
+        }
+        await k.setSpeed(1);
+        return result;
+    });
+
+    await step('bitmap subtitles (DVD)', async () => {
+        await pause();
+        const at = async (t) => {
+            await seekExact(t);
+            await sleep(50);
+            const { w, h, pixels } = readback();
+            const x = 300;
+            const y = h - 1 - 600;  // the box's middle on the 1280×720 canvas
+            const o = (y * w + x) * 4;
+            return [pixels[o], pixels[o + 1], pixels[o + 2]];
+        };
+        const during = await at(1.5);
+        const after = await at(2.5);
+        // The box's colour, as the DVD encoder's palette has it: a strong yellow. The picture
+        // there is a dark grey (the moving bar's background).
+        const isBox = (c) => c[0] > 200 && c[1] > 170 && c[2] < 90;
+        check(isBox(during), 'the subtitle box shows at 1.5 s', { during });
+        check(!isBox(after) && after[0] < 100, 'and is gone at 2.5 s', { after });
+        return { during, after };
+    });
+
+    await step('text subtitles (SubRip), switching tracks', async () => {
+        const text = state.info.tracks.subtitles.find((t) => !t.bitmap);
+        const token = state.info.token;
+        await k.selectTracks(state.info.audioTrack, text.index);
+        await waitFor(() => state.info.token !== token && state.drawnSerial === state.serial, 6000, 'the file to open again');
+        check(state.info.subtitleTrack === text.index, 'the text track chosen', state.info);
+        check(state.paused, 'still paused after choosing a track');
+        const shown = {};
+        for (const t of [1.5, 2.5, 3.5]) {
+            await seekExact(t);
+            await sleep(80);
+            shown[t] = document.getElementById('subtitle').textContent;
+        }
+        check(shown[1.5] === 'First line' && shown[2.5] === '' && shown[3.5] === 'Second\nline', 'the right text at each time', shown);
+        return shown;
+    });
+
+    await step('in and out points loop', async () => {
+        await seekExact(0.5);
+        k.setLoopPoint('in', 1);
+        k.setLoopPoint('out', 2);
+        await k.seek(1, true);
+        k.setPaused(false);
+        const times = [];
+        const start = performance.now();
+        while (performance.now() - start < 2600) {
+            await sleep(100);
+            times.push(round(k.currentTime(), 2));
+        }
+        const wrapped = times.some((t, i) => i > 0 && t < times[i - 1] - 0.5);
+        check(wrapped, 'played round from the out point to the in point', times);
+        check(times.every((t) => t > 0.9 && t < 2.15), 'stayed between in and out', times);
+        await pause();
+        return { times };
+    });
+
+    await step('export the in–out range (stream copy)', async () => {
+        const path = `${config.folder}/range.mkv`;
+        const result = await k.exportRange(path);
+        check(result && result.path === path, 'exported', result);
+        const probe = await app.native.testProbe(path);
+        check(!probe.error, 'the export opens', probe);
+        // From the keyframe at or before 1 s (every 12 pictures: 0.96 s) to 2 s.
+        check(probe.duration > 0.95 && probe.duration < 1.3, 'about a second long', probe);
+        const types = probe.streams.map((s) => s.type).sort();
+        check(types.includes('video') && types.includes('audio') && types.includes('subtitle'), 'every stream copied', probe);
+        k.clearLoop();
+        return probe;
+    });
+
+    await step('save the frame as PNG', async () => {
+        await seekExact(4);
+        const path = `${config.folder}/frame.png`;
+        const saved = await k.saveFrame(path);
+        check(saved && saved.path === path, 'saved', saved);
+        // Read back by FFmpeg: the same picture (the right way up), frame 100.
+        const png = await app.native.testReference(path, 0);
+        check(!png.error, 'the PNG opens', png);
+        const { w, h, pixels } = readback();
+        let diff = 0;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const o = ((h - 1 - y) * w + x) * 4;
+                const r = (y * w + x) * 3;
+                diff = Math.max(diff, Math.abs(pixels[o] - png.rgb[r]), Math.abs(pixels[o + 1] - png.rgb[r + 1]),
+                                Math.abs(pixels[o + 2] - png.rgb[r + 2]));
+            }
+        }
+        check(diff <= 1, 'the PNG holds the picture shown', { diff });
+        return { w: png.w, h: png.h, diff };
+    });
+
+    await step('repeat', async () => {
+        k.toggleRepeat();
+        await seekExact(7.4);
+        k.setPaused(false);
+        await waitFor(() => k.currentTime() < 1, 3000, 'playback to start again');
+        k.toggleRepeat();
+        await pause();
+        return { repeat: true };
+    });
+
+    await step('end of file', async () => {
+        await seekExact(7.5);
+        k.setPaused(false);
+        await waitFor(() => state.ended, 3000, 'the end');
+        check(document.body.classList.contains('ended'), 'the replay button shows');
+        return { lastPts: state.lastPts };
+    });
+
+    await step('hidden: no pictures, time goes on', async () => {
+        await seekExact(1);
+        k.setPaused(false);
+        await sleep(500);
+        await app.native.hidden(true);
+        await sleep(400);  // (what was already sent is drawn)
+        const drawn = state.stats.drawn;
+        const t0 = k.currentTime();
+        await sleep(1500);
+        const whileHidden = { pictures: state.stats.drawn - drawn, clock: round(k.currentTime() - t0, 2) };
+        await app.native.hidden(false);
+        await sleep(600);
+        const sync = await measureSync(1000);
+        await pause();
+        check(whileHidden.pictures <= 8, 'pictures stop coming while hidden', whileHidden);
+        check(Math.abs(whileHidden.clock - 1.5) < 0.2, 'the sound and its clock go on', whileHidden);
+        check(sync.fps > 22 && Math.abs(sync.avgMs) < 6, 'pictures again, in sync, once shown', sync);
+        return { whileHidden, after: sync };
+    });
+
+    await step('GPU lost and restored', async () => {
+        await seekExact(5);
+        const ext = k.host.renderer.lose();
+        check(ext, 'WEBGL_lose_context is there');
+        await waitFor(() => k.host.renderer.lost, 2000, 'the context to be lost');
+        ext.restoreContext();
+        await waitFor(() => !k.host.renderer.lost, 3000, 'the context to come back');
+        await waitFor(() => state.drawnSerial === state.serial && k.host.renderer.hasPicture, 3000, 'the picture again');
+        await sleep(50);
+        return compareWithFFmpeg(clips.main, 5, 'after restore');
+    });
+
+    await step('CPU renderer (no GPU)', async () => {
+        k.host.use('cpu');
+        await waitFor(() => k.host.kind === 'cpu' && state.drawnSerial === state.serial && k.host.renderer.hasPicture, 4000, 'a picture on the CPU');
+        await sleep(50);
+        const cpu = await compareWithFFmpeg(clips.main, 5, 'CPU renderer');
+        k.host.use('webgl');
+        await waitFor(() => k.host.kind === 'webgl' && state.drawnSerial === state.serial && k.host.renderer.hasPicture, 4000, 'back on the GPU');
+        return cpu;
+    });
+
+    for (const [name, label] of [['ten', '10-bit 4:2:0 FFV1 (16-bit textures)'], ['prores', 'ProRes 4:2:2 10-bit'], ['odd', '641×361 4:4:4']]) {
+        await step(label, async () => {
+            const info = await open(name);
+            await pause();
+            await seekExact(1);
+            const result = await compareWithFFmpeg(clips[name], 1, name);
+            check(result.frame === 25, 'frame 25 at 1 s', result);
+            return { output: info.video.outputFormat, audio: info.audio && info.audio.codec, ...result };
+        });
+    }
+
+    await step('sound only (FLAC 44.1 kHz, resampled)', async () => {
+        const info = await open('tone');
+        check(!info.video && info.audio.sampleRate === 44100, 'sound only', info);
+        await sleep(500);
+        const t0 = k.currentTime();
+        await sleep(1000);
+        const rate = k.currentTime() - t0;
+        check(Math.abs(rate - 1) < 0.08, 'the clock runs', { rate });
+        await waitFor(() => state.ended, 3500, 'the end');
+        return { rate: round(rate, 3), levels: k.audio.levels().map((l) => round(l, 2)) };
+    });
+
+    await step('a file that isn\'t media', async () => {
+        await open('main');
+        let message = null;
+        const off = (e) => { message = e.message; };
+        app.on('error', off);
+        await k.openFile(clips.broken);
+        await waitFor(() => message !== null, 4000, 'the error');
+        app.off('error', off);
+        check(state.info === null && document.body.classList.contains('empty'), 'back to the empty player');
+        return { message };
+    });
+
+    await step('stress: scrubbing and switching files', async () => {
+        await open('main');
+        k.setPaused(false);
+        for (let i = 0; i < 30; i++) {
+            k.seek(Math.random() * 7.5, false);
+            await sleep(20);
+        }
+        await k.seek(2, true);
+        const names = ['ten', 'main', 'tone', 'prores', 'main'];
+        for (const name of names) {
+            k.openFile(clips[name]);
+            await sleep(50);
+        }
+        await waitFor(() => state.info && state.info.path === clips.main && state.drawnSerial === state.serial, 6000, 'the last file');
+        k.setPaused(false);
+        await sleep(800);
+        const sync = await measureSync(1200);
+        check(sync.fps > 22 && Math.abs(sync.avgMs) < 6 && Math.abs(sync.clockRate - 1) < 0.05, 'playing normally after it', sync);
+        return sync;
+    });
+
+    // --- The report ---
+    const passed = steps.every((s) => s.ok);
+    const lines = [`KAAPlay ${report.version} self-test: ${passed ? 'PASSED' : 'FAILED'} (${steps.filter((s) => s.ok).length}/${steps.length} steps)`, ''];
+    for (const s of steps) {
+        lines.push(`${s.ok ? 'pass' : 'FAIL'}  ${s.name} (${s.ms} ms)${s.ok ? '' : `: ${s.error}`}`);
+        if (!s.ok && s.details) lines.push(`      ${JSON.stringify(s.details).slice(0, 400)}`);
+    }
+    report.passed = passed;
+    report.summary = `${lines.join('\n')}\n`;
+    await app.native.testFinish(report);
+}
