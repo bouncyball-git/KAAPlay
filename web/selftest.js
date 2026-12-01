@@ -70,11 +70,38 @@ export async function runSelfTest(k, config) {
         await sleep(60);
     }
 
-    function readback() {
-        const { w, h } = state.lastMeta;
+    // The picture shown, RGBA rows bottom first. A native one (C++ draws it under the page) is
+    // read back from C++, drawn by the same video processor as on screen, with the canvas's
+    // subtitle layer over it.
+    async function readback() {
+        const { w, h, native } = state.lastMeta;
         const pixels = new Uint8Array(w * h * 4);
         k.host.renderer.readback(w, h, pixels);
+        if (!native) return { w, h, pixels };
+        const still = await app.native.testNativeStill(w, h);
+        check(still, 'no native picture to read back');
+        const rgba = still.rgba;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const o = ((h - 1 - y) * w + x) * 4;
+                const n = (y * w + x) * 4;
+                const a = pixels[o + 3];
+                for (let c = 0; c < 3; c++) pixels[o + c] = Math.min(255, pixels[o + c] + Math.round((rgba[n + c] * (255 - a)) / 255));
+                pixels[o + 3] = 255;
+            }
+        }
         return { w, h, pixels };
+    }
+
+    // Files opened inside fn() are drawn by the page (WebGL or the CPU), not natively.
+    async function withWebOutput(fn) {
+        if (!state.config.native) return fn();
+        await app.native.testVideoOutput(false);
+        try {
+            return await fn();
+        } finally {
+            await app.native.testVideoOutput(true);
+        }
     }
 
     // The frame's number from the picture's 12 blocks (rows are bottom first in a readback).
@@ -98,7 +125,7 @@ export async function runSelfTest(k, config) {
         check(!ref.error, `FFmpeg couldn't decode the reference: ${ref.error}`);
         check(Math.abs(ref.pts - state.lastPts) < 0.002, 'the page shows another picture than FFmpeg decoded',
               { page: state.lastPts, ffmpeg: ref.pts });
-        const { w, h, pixels } = readback();
+        const { w, h, pixels } = await readback();
         check(w === ref.w && h === ref.h, 'sizes differ', { page: [w, h], ffmpeg: [ref.w, ref.h] });
         const rgb = ref.rgb;
         let sum = 0;
@@ -170,8 +197,8 @@ export async function runSelfTest(k, config) {
     await step('start', async () => {
         check(state.config.mute, 'the self-test must be silent');
         check(k.host.kind === 'webgl', 'drawing on the CPU from the start: no WebGL2', { kind: k.host.kind });
-        return { renderer: k.host.kind, sharedMemory: !!(app.capabilities && app.capabilities.sharedMemory),
-                 sampleRate: k.audio.sampleRate };
+        return { renderer: k.host.kind, native: state.config.native || false,
+                 sharedMemory: !!(app.capabilities && app.capabilities.sharedMemory), sampleRate: k.audio.sampleRate };
     });
 
     await step('open main.mkv', async () => {
@@ -201,6 +228,16 @@ export async function runSelfTest(k, config) {
         return result;
     });
 
+    await step('native video: drawn under the page, straight from the GPU decoder', async () => {
+        if (!state.config.native) return { native: false };  // (this platform, or --video=web)
+        check(state.lastMeta.native, 'the GPU-decoded picture is not drawn natively', state.lastMeta);
+        const stats = (await app.native.stats()).native;
+        check(stats && stats.presented > 0 && stats.errors === 0, 'pictures drawn, no errors', stats);
+        check(stats.held <= 10, 'only a few pictures held on the GPU', stats);
+        check(getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)', 'the page is see-through');
+        return { output: state.config.native, ...stats };
+    });
+
     await step('exact seeks', async () => {
         const out = [];
         for (const t of [2, 6.48, 0.2, 7, 3.333]) {
@@ -208,7 +245,7 @@ export async function runSelfTest(k, config) {
             await seekExact(t);
             const ms = Math.round(performance.now() - start);
             const expected = Math.floor(t * 25 + 1e-6);
-            const frame = frameNumber(readback());
+            const frame = frameNumber(await readback());
             out.push({ t, frame, expected, ms });
             check(frame === expected, `seek to ${t}: frame ${frame}, not ${expected}`, out);
         }
@@ -233,7 +270,7 @@ export async function runSelfTest(k, config) {
             await k.step(direction);
             await waitFor(() => state.stats.drawn !== drawn && state.drawnSerial === state.serial, 4000, 'the stepped picture');
             await sleep(20);
-            const frame = frameNumber(readback());
+            const frame = frameNumber(await readback());
             seen.push({ direction, frame, ms: Math.round(performance.now() - start), newSerial: state.serial !== serial });
             return frame;
         };
@@ -256,7 +293,7 @@ export async function runSelfTest(k, config) {
             document.getElementById(id).click();
             await waitFor(() => state.stats.drawn !== drawn && state.drawnSerial === state.serial, 4000, `${id} to show a picture`);
             await sleep(20);
-            return frameNumber(readback());
+            return frameNumber(await readback());
         };
         const back = await click('frame-back');
         const on = await click('frame-forward');
@@ -345,7 +382,7 @@ export async function runSelfTest(k, config) {
         const at = async (t) => {
             await seekExact(t);
             await sleep(50);
-            const { w, h, pixels } = readback();
+            const { w, h, pixels } = await readback();
             const x = 300;
             const y = h - 1 - 600;  // the box's middle on the 1280×720 canvas
             const o = (y * w + x) * 4;
@@ -447,7 +484,7 @@ export async function runSelfTest(k, config) {
         // Read back by FFmpeg: the same picture (the right way up), frame 100.
         const png = await app.native.testReference(path, 0);
         check(!png.error, 'the PNG opens', png);
-        const { w, h, pixels } = readback();
+        const { w, h, pixels } = await readback();
         let diff = 0;
         for (let y = 0; y < h; y++) {
             for (let x = 0; x < w; x++) {
@@ -499,8 +536,11 @@ export async function runSelfTest(k, config) {
         return { whileHidden, after: sync };
     });
 
-    await step('GPU lost and restored', async () => {
+    await step('GPU lost and restored', () => withWebOutput(async () => {
+        await open('main');
+        await pause();
         await seekExact(5);
+        check(!state.lastMeta.native, 'drawn by the page (WebGL)');
         const ext = k.host.renderer.lose();
         check(ext, 'WEBGL_lose_context is there');
         await waitFor(() => k.host.renderer.lost, 2000, 'the context to be lost');
@@ -509,17 +549,24 @@ export async function runSelfTest(k, config) {
         await waitFor(() => state.drawnSerial === state.serial && k.host.renderer.hasPicture, 3000, 'the picture again');
         await sleep(50);
         return compareWithFFmpeg(clips.main, 5, 'after restore');
-    });
+    }));
 
-    await step('CPU renderer (no GPU)', async () => {
+    await step('CPU renderer (no GPU)', () => withWebOutput(async () => {
+        if (state.lastMeta.native) {
+            await open('main');
+            await pause();
+            await seekExact(5);
+        }
         k.host.use('cpu');
-        await waitFor(() => k.host.kind === 'cpu' && state.drawnSerial === state.serial && k.host.renderer.hasPicture, 4000, 'a picture on the CPU');
-        await sleep(50);
-        const cpu = await compareWithFFmpeg(clips.main, 5, 'CPU renderer');
-        k.host.use('webgl');
-        await waitFor(() => k.host.kind === 'webgl' && state.drawnSerial === state.serial && k.host.renderer.hasPicture, 4000, 'back on the GPU');
-        return cpu;
-    });
+        try {
+            await waitFor(() => k.host.kind === 'cpu' && state.drawnSerial === state.serial && k.host.renderer.hasPicture, 4000, 'a picture on the CPU');
+            await sleep(50);
+            return await compareWithFFmpeg(clips.main, 5, 'CPU renderer');
+        } finally {
+            if (k.host.kind !== 'webgl') k.host.use('webgl');
+            await waitFor(() => k.host.kind === 'webgl' && state.drawnSerial === state.serial && k.host.renderer.hasPicture, 4000, 'back on the GPU');
+        }
+    }));
 
     for (const [name, label] of [['ten', '10-bit 4:2:0 FFV1 (16-bit textures)'], ['prores', 'ProRes 4:2:2 10-bit'], ['odd', '641×361 4:4:4']]) {
         await step(label, async () => {

@@ -1,7 +1,9 @@
 // KAAPlay: a video player whose UI is a web page (uniapi) and whose decoding is FFmpeg's.
 //
-//   KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|...] [--mute] [--profile=<folder>] [--devtools]
-//           [--remote-debugging-port=N]
+//   KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|...] [--video=native|web] [--mute]
+//           [--profile=<folder>] [--devtools] [--remote-debugging-port=N]
+//   --video  native (the default): pictures the GPU decoded are drawn under the page, natively
+//            (Windows); web: every picture is copied into the page and drawn with WebGL
 //   KAAPlay --selftest=<folder>          (development builds) runs the self-test, see web/selftest.js
 //
 // What the page calls (web/player.js):
@@ -18,7 +20,8 @@
 //   stillSink(width, height)         makes the sink the page publishes a frame to be saved into
 //   neighbours()                     -> {previous, next}: the clips beside this one in its folder
 //   openNeighbour(direction)         opens the previous (-1) or next (+1) one -> whether there was one
-// Events from the page: "clock" {t, rate, moving, s}. Events to it: "opened" (the file's details),
+// Events from the page: "clock" {t, rate, moving, s}; "present" {id}: show native picture id;
+// "videoRect" {x, y, w, h}: where the canvas is, in physical pixels. Events to it: "opened" (the file's details),
 // "eof", "error", "closed", "subtitle", "export" (progress), "saved"; streams "video" and "audio".
 
 #include "export.hpp"
@@ -30,6 +33,7 @@
 
 #include <uniapi/uniapi.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -65,6 +69,20 @@ std::string Clock(double seconds) {
     return text;
 }
 
+// `over` (RGBA, rows bottom first, premultiplied: a WebGL readback) onto `under` (RGBA, rows top
+// first, opaque), both width × height.
+void BlendOver(uint8_t* under, const uint8_t* over, int width, int height) {
+    for (int y = 0; y < height; ++y) {
+        uint8_t* d = under + static_cast<size_t>(y) * width * 4;
+        const uint8_t* s = over + static_cast<size_t>(height - 1 - y) * width * 4;
+        for (int x = 0; x < width; ++x, d += 4, s += 4) {
+            const int a = s[3];
+            if (a == 0) continue;
+            for (int c = 0; c < 3; ++c) d[c] = static_cast<uint8_t>(std::min(255, s[c] + (d[c] * (255 - a) + 127) / 255));
+        }
+    }
+}
+
 bool WriteFile(const std::string& path, const void* data, size_t size, std::string& error) {
     std::ofstream out(fs::u8path(path), std::ios::binary | std::ios::trunc);
     if (out) out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
@@ -89,6 +107,8 @@ int main() {
     for (const std::string& arg : uniapi::arguments()) {
         if (arg.rfind("--hwdec=", 0) == 0) {
             playerOptions.hwdec = arg.substr(8);
+        } else if (arg.rfind("--video=", 0) == 0) {
+            playerOptions.video = arg.substr(8);
         } else if (arg == "--devtools") {
             devTools = true;
         } else if (arg == "--mute") {
@@ -161,6 +181,7 @@ int main() {
         player.configure(caps.value("sampleRate", 48000), caps.value("norm16", false));
         return json{{"version", KAAPLAY_VERSION},
                     {"hwdec", playerOptions.hwdec},
+                    {"native", player.nativeVideo()},  // "": the page draws every picture
                     {"mute", mute || !selftest.empty()},  // the self-test is always silent
                     {"selftest", selftestInfo}};
     });
@@ -215,6 +236,10 @@ int main() {
     app.expose("hidden", [&](bool on) {
         pageHidden = on;
         updateHidden();
+    });
+    app.on("present", [&](const json& p) { player.present(p.value("id", uint64_t{0})); });
+    app.on("videoRect", [&](const json& r) {
+        player.setVideoRect(r.value("x", 0), r.value("y", 0), r.value("w", 0), r.value("h", 0));
     });
     app.on("clock", [&](const json& c) {
         player.setClock(c.value("t", 0.0), c.value("rate", 1.0), c.value("moving", false), c.value("s", 0));
@@ -302,6 +327,7 @@ int main() {
             uniapi::Sink* sink = still;
             sink->onData = [&, sink](const uniapi::Sink::Slot& slot, const json& meta) {
                 const int w = meta.value("w", 0), h = meta.value("h", 0);
+                const bool native = meta.value("native", false);  // the slot holds only the subtitle
                 const std::string forced = meta.value("path", std::string());
                 const std::string name = meta.value("name", std::string("frame"));
                 if (w <= 0 || h <= 0 || slot.size < static_cast<size_t>(w) * h * 4) {
@@ -310,7 +336,7 @@ int main() {
                 }
                 // Where to (asked outside the sink's handler: the dialog is modal), then encoded
                 // on a worker, which hands the slot back.
-                app.post([&, sink, slot, w, h, forced, name] {
+                app.post([&, sink, slot, w, h, native, forced, name] {
                     std::string path = forced;
                     if (path.empty()) {
                         uniapi::SaveDialogOptions dialog;
@@ -327,9 +353,22 @@ int main() {
                         path = *chosen;
                     }
                     if (stillThread.joinable()) stillThread.join();
-                    stillThread = std::thread([&app, sink, slot, w, h, path] {
+                    stillThread = std::thread([&app, &player, sink, slot, w, h, native, path] {
                         std::string error;
-                        const std::vector<uint8_t> png = kaa::EncodePng(slot.data, w, h, w * 4, true, error);
+                        std::vector<uint8_t> png;
+                        if (native) {
+                            // The GPU's picture, with the page's subtitle layer (rows bottom
+                            // first, premultiplied) over it.
+                            std::vector<uint8_t> rgba;
+                            if (player.nativeStill(w, h, rgba)) {
+                                BlendOver(rgba.data(), slot.data, w, h);
+                                png = kaa::EncodePng(rgba.data(), w, h, w * 4, false, error);
+                            } else {
+                                error = "the picture has gone";
+                            }
+                        } else {
+                            png = kaa::EncodePng(slot.data, w, h, w * 4, true, error);
+                        }
                         sink->release(slot);
                         if (!png.empty() && WriteFile(path, png.data(), png.size(), error)) {
                             app.emit("saved", {{"path", path}});
@@ -351,6 +390,14 @@ int main() {
         std::thread([reply, path, seconds] { reply.resolve(kaa::testing::ReferenceFrame(path, seconds)); }).detach();
     });
     app.expose("testProbe", [&](const std::string& path) { return kaa::testing::Probe(path); });
+    // The native picture on screen, as the video processor draws it: {w, h, rgba (rows top first)}.
+    app.expose("testNativeStill", [&](int w, int h) -> json {
+        std::vector<uint8_t> rgba;
+        if (!player.nativeStill(w, h, rgba)) return nullptr;
+        return {{"w", w}, {"h", h}, {"rgba", uniapi::Bytes(std::move(rgba))}};
+    });
+    // Files opened from now on: drawn natively (where it can) or by the page.
+    app.expose("testVideoOutput", [&](bool native) { player.setNativeOutput(native); });
     app.expose("testFinish", [&](const json& report) {
         const fs::path folder = fs::u8path(selftest);
         std::string error;

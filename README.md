@@ -21,6 +21,14 @@ Video player for KAA: FFmpeg decodes in C++, and a web page (WebView2, through
                                                      └──────────────────────────────────┘
 ```
 
+- **Native video under the page (Windows, the default).** A picture the GPU decoded (D3D11VA)
+  never leaves the GPU: C++ keeps the decoder's texture, the D3D11 video processor converts and
+  scales it into a swap chain that uniapi puts under the page (`Window::setUnderlay`), and the
+  page, transparent over it, draws only the controls and bitmap subtitles. The page still decides
+  which picture shows when (its sound is the clock): the slot it gets carries the picture's id
+  (`meta.native`), and showing it sends a "present" event. Software-decoded pictures (and steps
+  from the step cache) go the page's way below; `--video=web` sends every picture that way.
+  Saved frames come from the same video processor as the screen.
 - **Zero-copy frames.** Decoded pictures go straight into uniapi stream slots (shared memory with
   the page). The page uploads them to textures and hands the slot back. A slot the page still
   holds stops the decoder, so how far C++ decodes ahead depends only on how many slots there are.
@@ -45,8 +53,9 @@ hardware decoding.
 ## Building (Windows)
 
 Requirements: Visual Studio 2022 or Build Tools with "Desktop development with C++", and the
-WebView2 Runtime (preinstalled on Windows 11). uniapi is taken from `../uniapi` when it is
-there, otherwise from GitHub.
+WebView2 Runtime (preinstalled on Windows 11). CMake downloads
+[uniapi](https://github.com/bouncyball-git/uniapi) at the commit `KAAPLAY_UNIAPI_TAG` names (a
+local checkout instead: `-DFETCHCONTENT_SOURCE_DIR_UNIAPI=<folder>`).
 
 ```
 .\build.ps1                 # configure + build into build\  (first time: downloads FFmpeg 8.1 LGPL, ~40 MB)
@@ -67,8 +76,8 @@ Linux and macOS: FFmpeg's development packages are found through pkg-config
 ## Using it
 
 ```
-KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--mute] [--profile=<folder>] [--devtools]
-        [--remote-debugging-port=9222]
+KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--video=native|web] [--mute]
+        [--profile=<folder>] [--devtools] [--remote-debugging-port=9222]
 ```
 
 Files can also be dropped on the window or opened with **O**. The window remembers where it was.
@@ -124,7 +133,9 @@ picture.
 - **Exporting a range** starts at the keyframe at or before the in point (stream copy can't cut
   between keyframes) and keeps every stream the container can hold.
 
-`--mute` plays nothing audible without touching the saved volume. `--profile=<folder>` gives the
+`--video=web` draws every picture in the page (WebGL), as before the native output; `native` (the
+default) draws hardware-decoded pictures under the page where it can (Windows; elsewhere the page
+draws them). `--mute` plays nothing audible without touching the saved volume. `--profile=<folder>` gives the
 web engine a profile of its own (settings, storage), so a second instance can run beside the first
 (and get its own `--remote-debugging-port`). `--devtools` enables F12; in
 the console, `kaaplay` holds the player's state and functions. `--remote-debugging-port` lets
@@ -169,6 +180,9 @@ src/tempo.cpp       speed without changing pitch (FFmpeg's atempo filter)
 src/export.cpp      the in–out range copied into a new file; PNG encoding
 src/folder.cpp      the clips beside the open one (previous, next), the media extensions
 src/slot_pool.cpp   hands uniapi stream slots (UI thread only) to the decoder threads
+src/native_video_windows.cpp  pictures under the page: D3D11 device shared with the decoder,
+                    the video processor, the swap chain set as uniapi's underlay (native_video_none.cpp
+                    elsewhere)
 src/testing.cpp     the self-test's clips and reference decoding (development builds)
 web/player.js       the page: streams, clock, picture loop, controls, menu
 web/renderer.js     WebGL2 YUV renderer, subtitle overlay, readback

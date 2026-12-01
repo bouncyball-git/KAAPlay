@@ -34,6 +34,11 @@ html, body {
     background: #000;
 }
 
+/* Pictures drawn natively under the page (C++, --video=native): the page is see-through where
+   the picture is; the window's own layer is black around it. */
+html.native, html.native body { background: transparent; }
+html.native #video { background: transparent; }
+
 body.empty #video, body.audio #video { visibility: hidden; }
 
 /* --- Welcome and audio-only cards --- */

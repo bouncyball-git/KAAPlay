@@ -50,8 +50,10 @@ export class WebGLRenderer {
         this.kind = 'webgl';
         this.canvas = canvas;
         const gl = canvas.getContext('webgl2', {
-            alpha: false, antialias: false, depth: false, stencil: false,
-            premultipliedAlpha: false, powerPreference: 'high-performance',
+            // Transparent where nothing is drawn: a native picture (C++'s, under the page) shows
+            // through, only the subtitle drawn over it.
+            alpha: true, antialias: false, depth: false, stencil: false,
+            premultipliedAlpha: true, powerPreference: 'high-performance',
         });
         if (!gl) throw new Error('WebGL2 is not available');
         this.gl = gl;
@@ -178,6 +180,14 @@ export class WebGLRenderer {
             offset += p.bytes;
         });
         this.hasPicture = true;
+        this.native = false;
+    }
+
+    // The picture is C++'s, drawn natively under the page: the canvas stays transparent but for
+    // the subtitle.
+    showNative() {
+        this.hasPicture = true;
+        this.native = true;
     }
 
     // The bitmap subtitle over the picture (decodeBitmapSubtitle's), or null for none.
@@ -213,17 +223,19 @@ export class WebGLRenderer {
     render(width, height) {
         const gl = this.gl;
         gl.viewport(0, 0, width, height);
-        if (!this.hasPicture) {
-            gl.clearColor(0, 0, 0, 1);
+        if (!this.hasPicture || this.native) {
+            gl.clearColor(0, 0, 0, this.hasPicture ? 0 : 1);
             gl.clear(gl.COLOR_BUFFER_BIT);
-            return;
+            if (!this.hasPicture) return;
+        } else {
+            gl.useProgram(this.picture.program);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
         }
-        gl.useProgram(this.picture.program);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
         if (this.hasSubtitle) {
             gl.useProgram(this.overlay.program);
             gl.enable(gl.BLEND);
-            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+            // Premultiplied, as the canvas is: over a native picture, alpha is the subtitle's.
+            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
             gl.drawArrays(gl.TRIANGLES, 0, 3);
             gl.disable(gl.BLEND);
         }
@@ -236,7 +248,8 @@ export class WebGLRenderer {
     }
 
     // The picture (with its subtitle) at `width` × `height`, RGBA rows bottom first, into `out`
-    // (a Uint8Array of at least width × height × 4).
+    // (a Uint8Array of at least width × height × 4). A native picture isn't in it: only its
+    // subtitle, premultiplied, on transparent.
     readback(width, height, out) {
         if (this.lost) throw new Error('the GPU is lost');
         const gl = this.gl;
@@ -261,6 +274,7 @@ export class WebGLRenderer {
 
     clear() {
         this.hasPicture = false;
+        this.native = false;
         this.hasSubtitle = false;
         this.draw();
     }

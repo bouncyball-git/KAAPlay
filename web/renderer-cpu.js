@@ -9,7 +9,7 @@ export class CpuRenderer {
     constructor(canvas) {
         this.kind = 'cpu';
         this.canvas = canvas;
-        this.context = canvas.getContext('2d', { alpha: false });
+        this.context = canvas.getContext('2d');  // transparent over a native picture
         this.frame = document.createElement('canvas');
         this.frameContext = this.frame.getContext('2d', { alpha: false });
         this.overlay = document.createElement('canvas');
@@ -66,6 +66,13 @@ export class CpuRenderer {
         }
         this.frameContext.putImageData(this.image, 0, 0);
         this.hasPicture = true;
+        this.native = false;
+    }
+
+    // As WebGLRenderer.showNative: only the subtitle is drawn, on transparent.
+    showNative() {
+        this.hasPicture = true;
+        this.native = true;
     }
 
     setSubtitle(subtitle) {
@@ -78,12 +85,16 @@ export class CpuRenderer {
     }
 
     paint(context, width, height) {
-        context.fillStyle = '#000';
-        context.fillRect(0, 0, width, height);
-        if (!this.hasPicture) return;
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = 'high';
-        context.drawImage(this.frame, 0, 0, width, height);
+        if (this.native) {
+            context.clearRect(0, 0, width, height);
+        } else {
+            context.fillStyle = '#000';
+            context.fillRect(0, 0, width, height);
+            if (!this.hasPicture) return;
+            context.drawImage(this.frame, 0, 0, width, height);
+        }
         if (this.hasSubtitle) context.drawImage(this.overlay, 0, 0, width, height);
     }
 
@@ -94,9 +105,17 @@ export class CpuRenderer {
         const scratch = document.createElement('canvas');
         scratch.width = width;
         scratch.height = height;
-        const context = scratch.getContext('2d', { alpha: false, willReadFrequently: true });
+        const context = scratch.getContext('2d', { alpha: this.native, willReadFrequently: true });
         this.paint(context, width, height);
         const rows = context.getImageData(0, 0, width, height).data;
+        if (this.native) {  // premultiplied, as WebGL's
+            for (let i = 0; i < rows.length; i += 4) {
+                const a = rows[i + 3] / 255;
+                rows[i] *= a;
+                rows[i + 1] *= a;
+                rows[i + 2] *= a;
+            }
+        }
         const stride = width * 4;
         for (let y = 0; y < height; y++) {
             out.set(rows.subarray((height - 1 - y) * stride, (height - y) * stride), y * stride);
@@ -105,6 +124,7 @@ export class CpuRenderer {
 
     clear() {
         this.hasPicture = false;
+        this.native = false;
         this.hasSubtitle = false;
         this.draw();
     }

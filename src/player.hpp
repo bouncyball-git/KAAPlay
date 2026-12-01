@@ -4,7 +4,9 @@
 //
 //   demux thread      reads packets, hands them to the decoders' queues; seeks; decodes subtitles
 //   video thread      decodes (hardware where it can), writes planar YUV into "video" stream slots,
-//                     a bitmap subtitle that starts on a picture after it in the same slot
+//                     a bitmap subtitle that starts on a picture after it in the same slot; or,
+//                     drawn natively under the page (NativeVideo), keeps the GPU's picture and
+//                     sends only its id (meta.native) and the subtitle
 //   audio thread      decodes, resamples to stereo float at the page's rate, changes the tempo at
 //                     another speed, into "audio" slots
 //
@@ -15,6 +17,7 @@
 //
 // Every public method runs on the UI thread.
 
+#include "native_video.hpp"
 #include "slot_pool.hpp"
 
 #include <uniapi/uniapi.hpp>
@@ -22,6 +25,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace kaa {
 
@@ -29,6 +33,9 @@ struct PlayerOptions {
     // Hardware decoding: "auto" (the platform's usual API, software if it can't), "no", or an
     // FFmpeg device type ("d3d11va", "dxva2", "cuda", "vaapi", "videotoolbox"...).
     std::string hwdec = "auto";
+    // Where pictures are drawn: "native" (under the page, straight from the GPU decoder, where the
+    // platform has it: Windows) or "web" (copied into the page, drawn with WebGL).
+    std::string video = "native";
 };
 
 // What to open, and where.
@@ -70,6 +77,16 @@ public:
     // Plays at `rate` (0.25 to 4; the sound keeps its pitch) from `at`. Returns the new serial.
     int setSpeed(double rate, double at);
     double speed() const { return speed_; }
+    // The page shows the native picture `id` (meta.native; 0: none).
+    void present(uint64_t id);
+    // Where the page's canvas is, in physical pixels (for the native picture).
+    void setVideoRect(int x, int y, int width, int height);
+    // The native output's description ("" when the page draws the pictures).
+    std::string nativeVideo() const;
+    // Whether files opened from now on use the native output (the self-test turns it off).
+    void setNativeOutput(bool on) { useNative_ = on; }
+    // Any thread: the native picture on screen as RGBA, rows top first. False when none.
+    bool nativeStill(int width, int height, std::vector<uint8_t>& rgba);
     // Nothing is shown (the page hidden, the window minimised): pictures are decoded (reference
     // pictures only) to keep up with the clock, but not converted or sent.
     void setHidden(bool hidden);
@@ -95,6 +112,8 @@ private:
 
     uniapi::App& app_;
     PlayerOptions options_;
+    std::unique_ptr<NativeVideo> native_;  // null, or not available(): the page draws
+    bool useNative_ = true;
     SlotPool videoPool_;
     SlotPool audioPool_;
     std::unique_ptr<Session> session_;

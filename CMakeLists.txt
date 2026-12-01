@@ -10,17 +10,16 @@ endif()
 include(FetchContent)
 
 # --- uniapi -------------------------------------------------------------------------------
-# A checkout next to this one (../uniapi) is used when present, so changes to the library show
-# at once; otherwise it is fetched from GitHub.
-set(KAAPLAY_UNIAPI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../uniapi" CACHE PATH "uniapi source folder (fetched from GitHub when missing)")
+# Downloaded from its public repository at a known commit (the build folder keeps it: to take a
+# newer one, change KAAPLAY_UNIAPI_TAG and build again). To build against a local checkout
+# instead, configure with -DFETCHCONTENT_SOURCE_DIR_UNIAPI=<folder>.
+set(KAAPLAY_UNIAPI_REPOSITORY "https://github.com/bouncyball-git/uniapi.git" CACHE STRING "uniapi's git repository")
+set(KAAPLAY_UNIAPI_TAG "d741ca87cb5722f54b52b2cc805b460591f64872" CACHE STRING
+    "uniapi commit, tag or branch (d741ca8: Window::setUnderlay)")
 set(UNIAPI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(UNIAPI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-if(EXISTS "${KAAPLAY_UNIAPI_DIR}/CMakeLists.txt")
-    add_subdirectory("${KAAPLAY_UNIAPI_DIR}" uniapi)
-else()
-    FetchContent_Declare(uniapi GIT_REPOSITORY https://github.com/bouncyball-git/uniapi.git GIT_TAG main GIT_SHALLOW TRUE)
-    FetchContent_MakeAvailable(uniapi)
-endif()
+FetchContent_Declare(uniapi GIT_REPOSITORY "${KAAPLAY_UNIAPI_REPOSITORY}" GIT_TAG "${KAAPLAY_UNIAPI_TAG}")
+FetchContent_MakeAvailable(uniapi)
 
 # --- FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample) ----------------
 set(KAAPLAY_FFMPEG_LIBS avformat avcodec avfilter avutil swscale swresample)
@@ -65,6 +64,14 @@ if(NOT KAAPLAY_TESTS AND NOT KAAPLAY_EMBED_WEB)
 endif()
 
 add_executable(kaaplay WIN32 src/main.cpp src/player.cpp src/slot_pool.cpp src/tempo.cpp src/export.cpp src/folder.cpp)
+# Pictures drawn natively under the page (uniapi's underlay): Direct3D 11 on Windows; elsewhere
+# not yet (the page draws them).
+if(WIN32)
+    target_sources(kaaplay PRIVATE src/native_video_windows.cpp)
+    target_link_libraries(kaaplay PRIVATE d3d11 dxgi)
+else()
+    target_sources(kaaplay PRIVATE src/native_video_none.cpp)
+endif()
 if(KAAPLAY_TESTS)
     target_sources(kaaplay PRIVATE src/testing.cpp)
     target_compile_definitions(kaaplay PRIVATE KAAPLAY_TESTS)

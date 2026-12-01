@@ -343,6 +343,7 @@ struct Player::Session {
     const int sampleRate;
     const bool norm16;
     const std::string hwdec;
+    NativeVideo* const native;  // drawing natively where the decoder hands GPU pictures (or null)
 
     std::atomic<bool> abort{false};
     std::atomic<int> serial;            // the latest one asked for; anything older is stale
@@ -434,6 +435,7 @@ struct Player::Session {
           sampleRate(owner.sampleRate_),
           norm16(owner.norm16_),
           hwdec(owner.options_.hwdec),
+          native(owner.useNative_ && owner.native_ && owner.native_->available() ? owner.native_.get() : nullptr),
           serial(firstSerial) {
         speed = owner.speed_;
         seekPoint = {firstSerial, 0, false, false};
@@ -578,7 +580,14 @@ struct Player::Session {
                 const AVCodecHWConfig* config = avcodec_get_hw_config(decoder, i);
                 if (!config) break;
                 if (!(config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) || config->device_type != type) continue;
-                if (av_hwdevice_ctx_create(&hwDevice, type, nullptr, nullptr, 0) < 0) break;
+                if (native && native->device() && type == AV_HWDEVICE_TYPE_D3D11VA) {
+                    // The native output's own device: its pictures can be drawn as they are. A
+                    // few more surfaces, for the pictures it holds until they are shown.
+                    hwDevice = av_buffer_ref(native->device());
+                    codec->extra_hw_frames = 10;
+                } else if (av_hwdevice_ctx_create(&hwDevice, type, nullptr, nullptr, 0) < 0) {
+                    break;
+                }
                 hwFormat = config->pix_fmt;
                 hwName = av_hwdevice_get_type_name(type);
                 codec->hw_device_ctx = av_buffer_ref(hwDevice);
@@ -1214,6 +1223,9 @@ struct Player::Session {
             }
         }
 
+        // Drawn natively: the GPU's picture is kept as it is, and the page gets only its id.
+        if (native && !preRoll && !point.step && native->accepts(frame) && publishNative(frame, frameSerial, pts)) return;
+
         AVFrame* picture = frame;
         bool fromHardware = false;
         if (hwFormat != AV_PIX_FMT_NONE && frame->format == hwFormat) {
@@ -1273,6 +1285,37 @@ struct Player::Session {
             }
         }
         publish(&pool, slot, generation, size, std::move(meta), frameSerial);
+    }
+
+    // A picture for NativeVideo: a slot still goes to the page (its meta, the subtitle; holding it
+    // is what keeps decoding from running ahead). False: it goes the copying way instead.
+    bool publishNative(AVFrame* frame, int frameSerial, double pts) {
+        SlotPool& pool = player.videoPool_;
+        SlotPool::Slot slot;
+        uint64_t generation = 0;
+        if (!pool.take(slot, generation, [&] { return cancelled(frameSerial); })) return true;  // stale: dropped
+        const uint64_t nativeId = native->keep(frame, frameSerial);
+        if (!nativeId) {
+            pool.giveBack(slot, generation);
+            return false;
+        }
+        json meta = pictureMeta(frame, frame, pts, false, true);
+        meta["native"] = nativeId;
+        meta["s"] = frameSerial;
+        size_t size = 0;
+        if (bitmapSubtitles) {
+            uint64_t shown = 0;
+            json subMeta;
+            const size_t packed = packSubtitle(pts, slot.data, slot.capacity, 0, subMeta, shown);
+            if (frameSerial != subtitleSerial || shown != sentSubtitle) {
+                meta["sub"] = subMeta["sub"];
+                size = packed;
+                subtitleSerial = frameSerial;
+                sentSubtitle = shown;
+            }
+        }
+        publish(&pool, slot, generation, size, std::move(meta), frameSerial);
+        return true;
     }
 
     // --- The step cache ---
@@ -1411,6 +1454,7 @@ struct Player::Session {
 Player::Player(uniapi::App& app, PlayerOptions options) : app_(app), options_(std::move(options)) {
     av_log_set_level(AV_LOG_ERROR);
     avformat_network_init();
+    if (options_.video == "native") native_ = std::make_unique<NativeVideo>(app_);
     // onSlotFreed brings slots back as the page releases them; this catches anything it misses
     // (a page that connected after a slot was refused, say).
     refillTimer_ = app_.every(100ms, [this] {
@@ -1423,6 +1467,7 @@ Player::Player(uniapi::App& app, PlayerOptions options) : app_(app), options_(st
 Player::~Player() {
     if (refillTimer_) app_.cancel(refillTimer_);
     session_.reset();
+    native_.reset();
     avformat_network_deinit();
 }
 
@@ -1455,6 +1500,7 @@ void Player::stopSession() {
     }
     pendingStep_.reset();
     videoPool_.attach(nullptr);  // the next file's pictures may have another size
+    if (native_) native_->dropAll();
 }
 
 void Player::open(const OpenRequest& request) {
@@ -1491,6 +1537,7 @@ int Player::seek(double seconds, bool exact) {
     pendingStep_.reset();
     const int serial = ++serials_;
     session_->requestSeek(seconds, exact, serial);
+    if (native_) native_->dropBefore(serial);
     return serial;
 }
 
@@ -1501,6 +1548,7 @@ uniapi::json Player::step(int direction, double from) {
     if (session.findCached(direction, from, picture)) {
         const int serial = ++serials_;
         session.park(serial);
+        if (native_) native_->dropBefore(serial);
         const double pts = picture.pts;
         pendingStep_ = std::make_unique<PendingStep>(PendingStep{session.id, serial, std::move(picture)});
         publishPendingStep();
@@ -1510,6 +1558,7 @@ uniapi::json Player::step(int direction, double from) {
     const double target = direction < 0 ? from - session.frameDuration * 0.5 : from + session.frameDuration;
     const int serial = ++serials_;
     session.requestSeek(target, true, serial, true);
+    if (native_) native_->dropBefore(serial);
     return {{"s", serial}, {"pts", target}, {"cached", false}};
 }
 
@@ -1567,7 +1616,22 @@ uniapi::json Player::stats() const {
             {"decoded", s.videoPosition.load()},
             {"hwFrames", s.hwFrames.load()},
             {"swFrames", s.swFrames.load()},
+            {"native", native_ ? native_->stats() : json(nullptr)},
             {"session", s.id}};
+}
+
+void Player::present(uint64_t id) {
+    if (native_) native_->show(id);
+}
+
+void Player::setVideoRect(int x, int y, int width, int height) {
+    if (native_) native_->setRect(x, y, width, height);
+}
+
+std::string Player::nativeVideo() const { return native_ ? native_->description() : std::string(); }
+
+bool Player::nativeStill(int width, int height, std::vector<uint8_t>& rgba) {
+    return native_ && native_->still(width, height, rgba);
 }
 
 int Player::videoWidth() const { return session_ && session_->video.codec ? session_->layout.width : 0; }

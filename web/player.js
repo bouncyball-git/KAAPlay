@@ -7,6 +7,9 @@
 // Holding a slot (a pending promise) is what keeps C++ from running further ahead. Text subtitles
 // come as "subtitle" events, ahead of their time (subtitles.js).
 //
+// With a native picture (meta.native: C++ drew it from the GPU, under the page; Windows) the
+// slot holds only its subtitle: showing it is a "present" event, and the canvas stays transparent.
+//
 // The sound is the clock: each display refresh shows the latest picture whose time has come.
 // Without sound, a wall clock starts at the first picture. Every item carries a serial (`s`); a
 // new file, a seek, a step or another speed starts a new one, and whatever carries an older
@@ -185,6 +188,8 @@ app.ready.then(async () => {
     await audio.ready.catch(() => {});
     state.config = await app.native.configure({ sampleRate: audio.sampleRate, norm16: !!host.norm16 });
     audio.setSilent(!!state.config.mute);
+    document.documentElement.classList.toggle('native', !!state.config.native);
+    sendVideoRect(true);
     // #if TESTS
     if (state.config.selftest) {
         const { runSelfTest } = await import('./selftest.js');
@@ -203,14 +208,21 @@ function clockNow() {
 }
 
 const isDetached = (bytes) => bytes.buffer.detached === true || (bytes.byteLength === 0 && bytes.buffer.byteLength === 0);
+// A native picture needs no bytes (its subtitle was copied out when it came).
+const isGone = (frame) => !frame.meta.native && isDetached(frame.bytes);
 
 function showFrame(frame) {
-    if (isDetached(frame.bytes)) {
+    if (isGone(frame)) {
         frame.release();
         return;
     }
     try {
-        host.renderer.upload(frame.bytes, frame.meta);
+        if (frame.meta.native) {
+            app.emit('present', { id: frame.meta.native });
+            host.renderer.showNative();
+        } else {
+            host.renderer.upload(frame.bytes, frame.meta);
+        }
         if (frame.sub !== undefined) host.renderer.setSubtitle(frame.sub);
     } finally {
         frame.release();
@@ -243,7 +255,7 @@ function tick(now) {
     // A picture whose memory has gone (its stream was replaced: another file with another picture
     // size, before that file's own pictures arrived) can't be drawn: its slot just goes back.
     for (let i = frames.length - 1; i >= 0; i--) {
-        if (isDetached(frames[i].bytes)) frames.splice(i, 1)[0].release();
+        if (isGone(frames[i])) frames.splice(i, 1)[0].release();
     }
     if (state.drawnSerial !== state.serial) {
         // The first picture after opening, seeking or stepping shows at once, even paused.
@@ -704,7 +716,9 @@ async function saveFrame(path = '') {
     host.renderer.readback(w, h, slot.bytes);
     const stem = state.info.name.replace(/\.[^.]+$/, '');
     const saved = new Promise((resolve) => savedWaiters.push(resolve));
-    sink.publish(slot, w * h * 4, { w, h, name: `${stem} ${formatTime(state.lastPts, true).replace(/:/g, '.')}`, path });
+    // Native: the readback holds only the subtitle; C++ puts the GPU's picture under it.
+    const native = !!meta.native;
+    sink.publish(slot, w * h * 4, { w, h, native, name: `${stem} ${formatTime(state.lastPts, true).replace(/:/g, '.')}`, path });
     return saved;
 }
 
@@ -822,11 +836,26 @@ function layout() {
         canvas.height = pixelHeight;
         host.renderer.draw();
     }
+    sendVideoRect();
     const bottom = (height - h) / 2;
     stage.style.setProperty('--subtitle-bottom', `${Math.round(bottom + h * 0.06)}px`);
     stage.style.setProperty('--subtitle-size', `${Math.max(14, Math.round(h * 0.05))}px`);
 }
 new ResizeObserver(layout).observe($('stage'));
+
+// Where the native picture goes: the canvas, in the window's physical pixels.
+let lastVideoRect = '';
+function sendVideoRect(force = false) {
+    if (!state.config || !state.config.native) return;
+    const r = host.canvas.getBoundingClientRect();
+    const scale = window.devicePixelRatio || 1;
+    const rect = { x: Math.round(r.left * scale), y: Math.round(r.top * scale), w: Math.round(r.width * scale), h: Math.round(r.height * scale) };
+    const key = `${rect.x},${rect.y},${rect.w},${rect.h}`;
+    if (!force && key === lastVideoRect) return;
+    lastVideoRect = key;
+    app.emit('videoRect', rect);
+}
+window.addEventListener('resize', () => sendVideoRect());  // (another screen's scale, too)
 
 function formatTime(seconds, fraction = false) {
     if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
@@ -1195,6 +1224,10 @@ function renderStats() {
                 `Decoder ${state.stats.hw ? `hardware (${v.hardware})` : 'software'}`,
                 `Drawn   ${fps.toFixed(1)} fps · ${state.stats.dropped} skipped · ${state.frames.length} waiting`,
                 `        ${nativeStats.late} too late to send · ${nativeStats.hidden} not sent while hidden`);
+            if (nativeStats.native && nativeStats.native.kept) {
+                const n = nativeStats.native;
+                lines.push(`Native  ${n.presented} drawn under the page · ${n.held} held on the GPU · ${n.errors} errors`);
+            }
         }
         if (info.audio) {
             const a = info.audio;
@@ -1207,7 +1240,8 @@ function renderStats() {
             `Clock   ${currentTime().toFixed(3)} s (${hasAudio() ? 'audio' : 'wall'}) · ${formatSpeed(state.speed)}`);
     }
     lines.push(`Frames  ${app.capabilities && app.capabilities.sharedMemory ? 'shared memory' : 'fetch'} · refresh ${(1000 / state.stats.frameMs).toFixed(0)} Hz`,
-               `Draw    ${host.kind === 'webgl' ? 'GPU (WebGL2)' : 'CPU'}`);
+               `Draw    ${state.lastMeta && state.lastMeta.native ? `native: ${state.config.native}`
+                   : host.kind === 'webgl' ? 'GPU (WebGL2)' : 'CPU'}`);
     $('stats').textContent = lines.join('\n');
 }
 
