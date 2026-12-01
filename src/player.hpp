@@ -78,7 +78,9 @@ public:
     void setClock(double seconds, double rate, bool moving, int serial);
 
     const std::string& path() const { return request_.path; }
-    // Pictures C++ didn't send this session: {late (came after their time), hidden}.
+    // Pictures C++ didn't send this session: {late (came after their time), hidden}; and for
+    // diagnosis its serial, the page's clock as C++ has it, the last picture decoded, pictures
+    // decoded on the GPU and in software.
     uniapi::json stats() const;
     // The open video's size (0 when none), for the still sink.
     int videoWidth() const;

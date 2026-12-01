@@ -565,6 +565,32 @@ export async function runSelfTest(k, config) {
         return { atMain, last };
     });
 
+    await step('switching clips of other sizes keeps the draw loop going', async () => {
+        // main 1280×720, odd 641×361, prores and ten 640×360: each switch replaces the video
+        // stream (and frees its memory) while the last file's pictures may still be queued.
+        let errors = 0;
+        const onError = () => { errors++; };
+        window.addEventListener('error', onError);
+        // As a person does: each clip plays a moment (its pictures queued ahead), then >| or |<.
+        // The folder: broken.mkv, main.mkv, odd.mkv, prores.mov, ten.mkv, tone.flac.
+        await open('main');
+        k.setPaused(false);
+        for (const id of ['next-clip', 'next-clip', 'next-clip', 'previous-clip', 'previous-clip', 'previous-clip', 'next-clip', 'previous-clip']) {
+            await sleep(900);
+            const token = state.info.token;
+            document.getElementById(id).click();
+            await waitFor(() => state.info && state.info.token !== token, 6000, id);
+        }
+        await waitFor(() => state.info.name === 'main.mkv' && state.drawnSerial === state.serial, 4000, 'main.mkv playing');
+        await sleep(600);
+        const sync = await measureSync(1200);
+        window.removeEventListener('error', onError);
+        const refresh = round(1000 / state.stats.frameMs, 0);
+        check(sync.fps > 22 && sync.dropped < 3 && refresh > 40, 'every picture drawn, the loop at the screen\'s refresh', { sync, refresh, errors });
+        await pause();
+        return { sync, refresh };
+    });
+
     await step('controls: volume on the right, meters above it', async () => {
         const box = (id) => document.getElementById(id).getBoundingClientRect();
         const meters = box('meters');

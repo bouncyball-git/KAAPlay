@@ -393,6 +393,8 @@ struct Player::Session {
     uint64_t sentSubtitle = 0;        // and its id (0: none shown)
     std::atomic<uint64_t> hiddenDropped{0};
     std::atomic<uint64_t> lateDropped{0};
+    std::atomic<uint64_t> hwFrames{0};  // pictures decoded by the GPU, and in software
+    std::atomic<uint64_t> swFrames{0};
     std::atomic<SteadyClock::rep> behindUntil{0};  // decoding only reference pictures until then
 
     // Audio
@@ -1188,6 +1190,7 @@ struct Player::Session {
         const double length = frame->duration > 0 ? frame->duration * video.timeBase : frameDuration;
         lastVideoPts = pts;
         videoPosition = pts;
+        ++(hwFormat != AV_PIX_FMT_NONE && frame->format == hwFormat ? hwFrames : swFrames);
         const bool preRoll = point.exact && pts + length <= point.target + 0.001;
         // Before an exact seek's target: dropped, without copying it from the GPU first, unless
         // the seek is a step's, which keeps it for stepping back.
@@ -1555,7 +1558,16 @@ void Player::setClock(double seconds, double rate, bool moving, int serial) {
 
 uniapi::json Player::stats() const {
     if (!session_) return {{"late", 0}, {"hidden", 0}};
-    return {{"late", session_->lateDropped.load()}, {"hidden", session_->hiddenDropped.load()}};
+    Session& s = *session_;
+    const double clock = s.clockNow();
+    return {{"late", s.lateDropped.load()},
+            {"hidden", s.hiddenDropped.load()},
+            {"serial", s.serial.load()},
+            {"clock", std::isnan(clock) ? json(nullptr) : json(clock)},
+            {"decoded", s.videoPosition.load()},
+            {"hwFrames", s.hwFrames.load()},
+            {"swFrames", s.swFrames.load()},
+            {"session", s.id}};
 }
 
 int Player::videoWidth() const { return session_ && session_->video.codec ? session_->layout.width : 0; }

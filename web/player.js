@@ -202,7 +202,13 @@ function clockNow() {
     return wall.running ? wall.pts + ((performance.now() - wall.at) / 1000) * state.speed : wall.pts;
 }
 
+const isDetached = (bytes) => bytes.buffer.detached === true || (bytes.byteLength === 0 && bytes.buffer.byteLength === 0);
+
 function showFrame(frame) {
+    if (isDetached(frame.bytes)) {
+        frame.release();
+        return;
+    }
     try {
         host.renderer.upload(frame.bytes, frame.meta);
         if (frame.sub !== undefined) host.renderer.setSubtitle(frame.sub);
@@ -234,6 +240,11 @@ function tick(now) {
     stats.lastTick = now;
 
     const frames = state.frames;
+    // A picture whose memory has gone (its stream was replaced: another file with another picture
+    // size, before that file's own pictures arrived) can't be drawn: its slot just goes back.
+    for (let i = frames.length - 1; i >= 0; i--) {
+        if (isDetached(frames[i].bytes)) frames.splice(i, 1)[0].release();
+    }
     if (state.drawnSerial !== state.serial) {
         // The first picture after opening, seeking or stepping shows at once, even paused.
         const first = frames.shift();
@@ -302,15 +313,25 @@ function checkEnded(now) {
     }
 }
 
+// The next frame is asked for first, and a tick that throws doesn't stop the loop: a dead loop
+// would leave only the backup timer below drawing, a few pictures a second, for good.
+let tickErrors = 0;
+function safeTick(now) {
+    try {
+        tick(now);
+    } catch (err) {
+        if (tickErrors++ < 5) console.error('KAAPlay: a tick failed', err);
+    }
+}
 function loop(now) {
-    tick(now);
     requestAnimationFrame(loop);
+    safeTick(now);
 }
 requestAnimationFrame(loop);
 // A hidden or minimised window gets no animation frames; keep time (and the sound) going.
 setInterval(() => {
     const now = performance.now();
-    if (now - state.stats.lastTick > 200) tick(now);
+    if (now - state.stats.lastTick > 200) safeTick(now);
 }, 100);
 
 // C++ decodes while hidden only as fast as this clock goes (src/player.cpp, waitForClock).
