@@ -125,6 +125,8 @@ app.on('opened', (info) => {
     layout();
     setPaused(reopened ? state.reopenPaused : false);
     state.reopenPaused = null;
+    updateFrameButtons();
+    updateNeighbours();
     if (!$('menu').hidden) renderMenu();
     wakeControls();
 });
@@ -151,6 +153,8 @@ function closed() {
     document.body.classList.remove('audio', 'playing', 'ended');
     $('audio-only').hidden = true;
     $('title').textContent = '';
+    updateFrameButtons();
+    updateNeighbours();
 }
 
 app.on('export', ({ progress }) => {
@@ -514,6 +518,36 @@ async function exportRange(path = '') {
     }
 }
 
+// --- The clips beside this one in its folder ---------------------------------------------------
+
+const neighbours = { previous: null, next: null };
+
+// Asks C++ which clips are before and after this one, for the buttons' state and names.
+async function updateNeighbours() {
+    const found = state.info ? await app.native.neighbours().catch(() => null) : null;
+    neighbours.previous = found ? found.previous : null;
+    neighbours.next = found ? found.next : null;
+    const set = (id, name, label, key) => {
+        $(id).disabled = !name;
+        $(id).title = name ? `${label}: ${name} (${key})` : `${label} clip in the folder (${key}): none`;
+    };
+    set('previous-clip', neighbours.previous, 'Previous', 'P');
+    set('next-clip', neighbours.next, 'Next', 'N');
+}
+
+async function openNeighbour(direction) {
+    if (!state.info) return false;
+    const opened = await app.native.openNeighbour(direction);
+    if (!opened) toast(direction < 0 ? 'This is the first clip in the folder' : 'This is the last clip in the folder');
+    return opened;
+}
+
+// The frame buttons step pictures: only with video.
+function updateFrameButtons() {
+    $('frame-back').disabled = !hasVideo();
+    $('frame-forward').disabled = !hasVideo();
+}
+
 // --- Other actions -----------------------------------------------------------------------------
 
 async function openFile(path) {
@@ -631,33 +665,42 @@ function toast(text, isError = false, ms = 0) {
     toastTimer = setTimeout(() => { element.hidden = true; }, ms || (isError ? 6000 : 1500));
 }
 
-// Two level bars (left, right), dBFS from -60 to 0, with a peak that falls back slowly.
+// Two horizontal level bars above the volume slider, left over right: dBFS from -60 to 0
+// (green, yellow from -12, red from -3), with a peak mark that falls back slowly.
 const meterPeaks = [0, 0];
 function drawMeters() {
     const canvas = $('meters');
     const scale = window.devicePixelRatio || 1;
-    const width = Math.round(8 * scale);
-    const height = Math.round(24 * scale);
+    const width = Math.round(canvas.clientWidth * scale);
+    const height = Math.round(canvas.clientHeight * scale);
+    if (!width || !height) return;
     if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
     }
     const context = canvas.getContext('2d');
     context.clearRect(0, 0, width, height);
-    if (!hasAudio()) return;
-    const levels = state.paused ? [0, 0] : audio.levels();
-    const bar = Math.floor(width / 2) - Math.round(scale);
+    const gap = Math.max(1, Math.round(scale));
+    const bar = Math.floor((height - gap) / 2);
+    const levels = hasAudio() && !state.paused ? audio.levels() : [0, 0];
     levels.forEach((level, channel) => {
         const db = level > 0 ? 20 * Math.log10(level) : -60;
         const fill = Math.max(0, Math.min(1, (db + 60) / 60));
         meterPeaks[channel] = Math.max(fill, meterPeaks[channel] - 0.01);
-        const x = channel * (bar + Math.round(scale) * 2);
+        const y = channel * (bar + gap);
         context.fillStyle = 'rgba(255,255,255,0.18)';
-        context.fillRect(x, 0, bar, height);
-        context.fillStyle = db > -3 ? '#ff5a5a' : db > -12 ? '#ffd60a' : '#4cd97b';
-        context.fillRect(x, height * (1 - fill), bar, height * fill);
-        context.fillStyle = '#fff';
-        context.fillRect(x, Math.round(height * (1 - meterPeaks[channel])), bar, Math.max(1, Math.round(scale)));
+        context.fillRect(0, y, width, bar);
+        // The bar in its zones' colours, as far as the level reaches.
+        const zones = [[0, 48 / 60, '#4cd97b'], [48 / 60, 57 / 60, '#ffd60a'], [57 / 60, 1, '#ff5a5a']];
+        for (const [from, to, colour] of zones) {
+            if (fill <= from) break;
+            context.fillStyle = colour;
+            context.fillRect(Math.round(from * width), y, Math.round((Math.min(fill, to) - from) * width), bar);
+        }
+        if (meterPeaks[channel] > 0.001) {
+            context.fillStyle = '#fff';
+            context.fillRect(Math.min(width - gap, Math.round(meterPeaks[channel] * width)), y, gap, bar);
+        }
     });
 }
 
@@ -819,8 +862,10 @@ function toggleKeys(on = $('keys').hidden) { $('keys').hidden = !on; }
 // --- Buttons, the picture, the keyboard --------------------------------------------------------
 
 $('play').addEventListener('click', togglePause);
-$('back').addEventListener('click', () => seekBy(-10));
-$('forward').addEventListener('click', () => seekBy(10));
+$('frame-back').addEventListener('click', () => step(-1));
+$('frame-forward').addEventListener('click', () => step(1));
+$('previous-clip').addEventListener('click', () => openNeighbour(-1));
+$('next-clip').addEventListener('click', () => openNeighbour(1));
 $('open').addEventListener('click', () => openFile());
 $('welcome-open').addEventListener('click', () => openFile());
 $('fullscreen').addEventListener('click', () => toggleFullscreen());
@@ -882,6 +927,8 @@ document.addEventListener('keydown', (event) => {
         case ']': handled(); setLoopPoint('out'); break;
         case '\\': handled(); clearLoop(); toast('In and out cleared'); break;
         case 'r': case 'R': handled(); toggleRepeat(); break;
+        case 'n': case 'N': case 'MediaTrackNext': handled(); openNeighbour(1); break;
+        case 'p': case 'P': case 'MediaTrackPrevious': handled(); openNeighbour(-1); break;
         case 'a': case 'A': handled(); cycleAudio(); break;
         case 'c': case 'C': handled(); cycleSubtitles(); break;
         case 'ArrowUp': handled(); setVolume(state.volume + 0.05, false); toast(`Volume ${Math.round(state.volume * 100)}%`); break;
@@ -955,11 +1002,13 @@ function renderStats() {
 setVolume(state.volume, state.muted);
 updatePlayState();
 updateBadges();
+updateFrameButtons();
+updateNeighbours();
 layout();
 
 // For the developer tools (--devtools, F12) and the self-test: the player's insides.
 window.kaaplay = {
     app, state, audio, host, subtitles,
     seek, step, setPaused, setSpeed, selectTracks, cycleAudio, cycleSubtitles, setLoopPoint, clearLoop,
-    toggleRepeat, saveFrame, exportRange, openFile, clockNow, currentTime, refreshPicture,
+    toggleRepeat, saveFrame, exportRange, openFile, openNeighbour, neighbours, clockNow, currentTime, refreshPicture,
 };

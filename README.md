@@ -71,7 +71,9 @@ KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--mute] [--devtoo
 ```
 
 Files can also be dropped on the window or opened with **O**. The window remembers where it was.
-The settings button (gear) has the speed, the audio and subtitle tracks, the in and out points,
+The transport is |< < ▶ > >|: previous clip in the folder, one frame back, play, one frame on,
+next clip. On the right, before the settings, the volume with the level meters (left over right)
+above its slider. The settings button (gear) has the speed, the audio and subtitle tracks, the in and out points,
 repeat, and saving; **?** lists the keys:
 
 | Key | |
@@ -80,6 +82,7 @@ repeat, and saving; **?** lists the keys:
 | ← / → | back / forward 5 s (Shift: 1 s) |
 | J / L | back / forward 10 s |
 | , / . | one frame back / on (pauses; stepping back again is instant, from the step cache) |
+| P / N | previous / next clip in the folder (natural order: clip2 before clip10) |
 | - / = / Backspace | slower / faster (0.25× to 4×, the sound keeps its pitch) / normal speed |
 | [ / ] / \ | in point / out point (plays round between them) / clear |
 | R | repeat the file (or the in–out range) |
@@ -102,7 +105,8 @@ picture.
   mov_text) come as events ahead of their time and show as text over the picture; ASS styling is
   dropped. A track marked default or forced is chosen at the start. An exact seek first reads
   the subtitles of the 10 s before its target, so one that began earlier still shows.
-- **The level meters** next to the volume show the file's level (before the volume).
+- **The level meters** above the volume slider show the file's level (before the volume, so they
+  move when muted too).
 - **Hidden or minimised**: no pictures are converted or sent, and only reference pictures are
   decoded, kept level with the sound by the page's clock; the sound goes on.
 - **The GPU lost** (a driver crash or update): the picture comes back when the GPU does; lost
@@ -126,7 +130,8 @@ shown. It checks:
 - sync (the sound's clock minus the shown picture's time), at 1×, 2× and 0.5×;
 - the pixels against FFmpeg's own conversion of the same picture, on the GPU, after the GPU was
   lost and restored, and on the CPU renderer; 8-bit, 10-bit, 4:2:2, 4:4:4, odd sizes;
-- exact seeks and frame stepping (the frame number shown), pause, in–out looping, repeat, the end;
+- exact seeks and frame stepping, by key and by the buttons (the frame number shown), pause,
+  in–out looping, repeat, the end; previous and next clip in the folder; the controls' layout;
 - bitmap and text subtitles at their times, switching tracks;
 - the saved PNG (read back by FFmpeg: the picture shown) and the exported range (its streams and
   length);
@@ -149,6 +154,7 @@ src/player.cpp      Player and its Session: demux, decode, hardware, conversion,
                     the step cache, speed, hidden playback
 src/tempo.cpp       speed without changing pitch (FFmpeg's atempo filter)
 src/export.cpp      the in–out range copied into a new file; PNG encoding
+src/folder.cpp      the clips beside the open one (previous, next), the media extensions
 src/slot_pool.cpp   hands uniapi stream slots (UI thread only) to the decoder threads
 src/testing.cpp     the self-test's clips and reference decoding (development builds)
 web/player.js       the page: streams, clock, picture loop, controls, menu

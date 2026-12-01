@@ -64,7 +64,7 @@ if(NOT KAAPLAY_TESTS AND NOT KAAPLAY_EMBED_WEB)
     message(FATAL_ERROR "KAAPLAY_TESTS=OFF needs KAAPLAY_EMBED_WEB=ON (served from the source folder, the page has its tests)")
 endif()
 
-add_executable(kaaplay WIN32 src/main.cpp src/player.cpp src/slot_pool.cpp src/tempo.cpp src/export.cpp)
+add_executable(kaaplay WIN32 src/main.cpp src/player.cpp src/slot_pool.cpp src/tempo.cpp src/export.cpp src/folder.cpp)
 if(KAAPLAY_TESTS)
     target_sources(kaaplay PRIVATE src/testing.cpp)
     target_compile_definitions(kaaplay PRIVATE KAAPLAY_TESTS)

@@ -15,10 +15,13 @@
 //   fullscreen([on])                 -> whether the window is in full screen now
 //   exportRange(from, to)            asks where, then copies that range into a new file -> {path}
 //   stillSink(width, height)         makes the sink the page publishes a frame to be saved into
+//   neighbours()                     -> {previous, next}: the clips beside this one in its folder
+//   openNeighbour(direction)         opens the previous (-1) or next (+1) one -> whether there was one
 // Events from the page: "clock" {t, rate, moving}. Events to it: "opened" (the file's details),
 // "eof", "error", "closed", "subtitle", "export" (progress), "saved"; streams "video" and "audio".
 
 #include "export.hpp"
+#include "folder.hpp"
 #include "player.hpp"
 #ifdef KAAPLAY_TESTS
 #include "testing.hpp"
@@ -46,9 +49,7 @@ namespace fs = std::filesystem;
 using uniapi::json;
 
 const std::vector<uniapi::FileFilter> kMediaFilters = {
-    {"Video and audio",
-     "*.mkv;*.mp4;*.m4v;*.mov;*.avi;*.webm;*.wmv;*.flv;*.ts;*.m2ts;*.mts;*.mpg;*.mpeg;*.vob;*.ogv;*.3gp;"
-     "*.mp3;*.m4a;*.aac;*.flac;*.wav;*.ogg;*.opus;*.wma;*.ac3;*.dts;*.mka"},
+    {"Video and audio", kaa::MediaPattern()},
     {"All files", "*"},
 };
 
@@ -178,6 +179,23 @@ int main() {
             player.open(paths[0]);
             reply.resolve(true);
         });
+    });
+
+    // The clips before and after the open one in its folder: their names (null: none), and
+    // opening one.
+    app.expose("neighbours", [&] {
+        const auto name = [](const std::optional<std::string>& path) {
+            return path ? json(fs::u8path(*path).filename().u8string()) : json(nullptr);
+        };
+        if (player.path().empty()) return json{{"previous", nullptr}, {"next", nullptr}};
+        return json{{"previous", name(kaa::FolderNeighbour(player.path(), -1))},
+                    {"next", name(kaa::FolderNeighbour(player.path(), +1))}};
+    });
+    app.expose("openNeighbour", [&](int direction) {
+        if (player.path().empty()) return false;
+        const auto path = kaa::FolderNeighbour(player.path(), direction);
+        if (path) player.open(*path);
+        return path.has_value();
     });
 
     app.expose("seek", [&](double seconds, bool exact) { return player.seek(seconds, exact); });

@@ -249,6 +249,23 @@ export async function runSelfTest(k, config) {
         return seen;
     });
 
+    await step('frame buttons |< < > >|', async () => {
+        await seekExact(4);
+        const click = async (id) => {
+            const drawn = state.stats.drawn;
+            document.getElementById(id).click();
+            await waitFor(() => state.stats.drawn !== drawn && state.drawnSerial === state.serial, 4000, `${id} to show a picture`);
+            await sleep(20);
+            return frameNumber(readback());
+        };
+        const back = await click('frame-back');
+        const on = await click('frame-forward');
+        const onAgain = await click('frame-forward');
+        check(back === 99 && on === 100 && onAgain === 101, 'the buttons step one picture', { back, on, onAgain });
+        check(state.paused, 'stepping pauses');
+        return { back, on, onAgain };
+    });
+
     await step('play on after stepping', async () => {
         k.setPaused(false);
         await sleep(800);
@@ -446,6 +463,43 @@ export async function runSelfTest(k, config) {
         check(Math.abs(rate - 1) < 0.08, 'the clock runs', { rate });
         await waitFor(() => state.ended, 3500, 'the end');
         return { rate: round(rate, 3), levels: k.audio.levels().map((l) => round(l, 2)) };
+    });
+
+    await step('previous and next clip in the folder', async () => {
+        // The clips folder in natural order: broken.mkv, main.mkv, odd.mkv, prores.mov, ten.mkv, tone.flac
+        await open('main');
+        await waitFor(() => k.neighbours.next !== null, 2000, 'the neighbours');
+        const atMain = { ...k.neighbours };
+        check(atMain.previous === 'broken.mkv' && atMain.next === 'odd.mkv', 'main.mkv\'s neighbours', atMain);
+        const token = state.info.token;
+        document.getElementById('next-clip').click();
+        await waitFor(() => state.info && state.info.token !== token && state.info.name === 'odd.mkv', 6000, 'odd.mkv');
+        const back = state.info.token;
+        document.getElementById('previous-clip').click();
+        await waitFor(() => state.info && state.info.token !== back && state.info.name === 'main.mkv', 6000, 'main.mkv again');
+        await open('tone');
+        await waitFor(() => k.neighbours.previous === 'ten.mkv', 2000, 'tone.flac\'s neighbours');
+        const last = { ...k.neighbours, nextDisabled: document.getElementById('next-clip').disabled,
+                       framesDisabled: document.getElementById('frame-back').disabled };
+        check(last.next === null && last.nextDisabled, 'the last clip has no next', last);
+        check(last.framesDisabled, 'no frame stepping without video', last);
+        return { atMain, last };
+    });
+
+    await step('controls: volume on the right, meters above it', async () => {
+        const box = (id) => document.getElementById(id).getBoundingClientRect();
+        const meters = box('meters');
+        const slider = box('volume');
+        const menu = box('menu-button');
+        const time = box('time');
+        const layout = { meters: [meters.x, meters.y, meters.width, meters.height], slider: [slider.x, slider.y, slider.width],
+                         menu: menu.x, time: time.right };
+        check(meters.width > meters.height * 4, 'the meters lie flat', layout);
+        check(meters.bottom <= slider.top + 1 && Math.abs(meters.left - slider.left) < 2, 'the meters sit above the slider', layout);
+        check(slider.right < menu.left && slider.left > time.right, 'between the time and the settings button', layout);
+        const order = [...document.querySelectorAll('#controls .row > button, #controls .row > .volume')].map((e) => e.id || e.className);
+        check(order.slice(0, 5).join() === 'previous-clip,frame-back,play,frame-forward,next-clip', 'the transport |< < play > >|', order);
+        return { layout, order };
     });
 
     await step('a file that isn\'t media', async () => {

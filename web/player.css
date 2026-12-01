@@ -146,6 +146,7 @@ button.icon {
     cursor: pointer;
 }
 button.icon:hover { background: rgba(255, 255, 255, 0.1); }
+button.icon:disabled { opacity: 0.35; cursor: default; background: transparent; }
 button.icon svg { width: 24px; height: 24px; fill: currentColor; }
 button.icon svg text { font: 700 6.5px var(--font); fill: currentColor; }
 #info svg .ring { fill: none; stroke: currentColor; stroke-width: 2; }
@@ -182,11 +183,20 @@ body.fullscreen #fullscreen .i-exit { display: block; }
 
 /* --- Volume --- */
 
-.volume { display: flex; align-items: center; }
+/* On the right, before the settings: the mute button, then the level meters above the slider. */
+.volume { display: flex; align-items: center; margin-right: 6px; }
+.volume .level {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    width: 92px;
+    margin: 0 4px 0 2px;
+}
+#meters { display: block; width: 92px; height: 7px; }
 #volume {
-    width: 84px;
+    width: 92px;
     height: 4px;
-    margin: 0 6px 0 2px;
+    margin: 0;
     appearance: none;
     -webkit-appearance: none;
     border-radius: 2px;
@@ -390,7 +400,6 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 }
 .badge[hidden] { display: none; }
 
-#meters { width: 8px; height: 24px; margin-left: 2px; }
 
 #seek .loop {
     position: absolute;

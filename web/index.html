@@ -37,6 +37,7 @@
             <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back / forward 5 s (<kbd>Shift</kbd> 1 s)</dd>
             <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd>Back / forward 10 s</dd>
             <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>One frame back / on (pauses)</dd>
+            <dt><kbd>P</kbd> <kbd>N</kbd></dt><dd>Previous / next clip in the folder</dd>
             <dt><kbd>-</kbd> <kbd>=</kbd> <kbd>Backspace</kbd></dt><dd>Slower / faster / normal speed</dd>
             <dt><kbd>[</kbd> <kbd>]</kbd> <kbd>\</kbd></dt><dd>In point / out point (loops between) / clear</dd>
             <dt><kbd>R</kbd></dt><dd>Repeat the file</dd>
@@ -65,28 +66,36 @@
         <div class="tooltip" hidden></div>
     </div>
     <div class="row">
+        <button type="button" id="previous-clip" class="icon" title="Previous clip in the folder (P)" aria-label="Previous clip">
+            <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/></svg>
+        </button>
+        <button type="button" id="frame-back" class="icon" title="One frame back (,)" aria-label="One frame back">
+            <svg viewBox="0 0 24 24"><path d="M15 6.5v11L7 12zM16.5 6.5h2v11h-2z"/></svg>
+        </button>
         <button type="button" id="play" class="icon" title="Play (Space)" aria-label="Play">
             <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>
             <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
             <svg class="i-replay" viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg>
         </button>
-        <button type="button" id="back" class="icon" title="Back 10 s (J)" aria-label="Back 10 seconds">
-            <svg viewBox="0 0 24 24"><path d="M11 6V3L6 7.5 11 12V9a5 5 0 1 1-5 5H4a7 7 0 1 0 7-8z"/><text x="12.2" y="17.2">10</text></svg>
+        <button type="button" id="frame-forward" class="icon" title="One frame on (.)" aria-label="One frame on">
+            <svg viewBox="0 0 24 24"><path d="M9 6.5v11l8-5.5zM5.5 6.5h2v11h-2z"/></svg>
         </button>
-        <button type="button" id="forward" class="icon" title="Forward 10 s (L)" aria-label="Forward 10 seconds">
-            <svg viewBox="0 0 24 24"><path d="M13 6V3l5 4.5L13 12V9a5 5 0 1 0 5 5h2a7 7 0 1 1-7-8z"/><text x="5.8" y="17.2">10</text></svg>
+        <button type="button" id="next-clip" class="icon" title="Next clip in the folder (N)" aria-label="Next clip">
+            <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM14.5 12L6 18V6z"/></svg>
         </button>
+        <span id="time"><span id="current">0:00</span><span class="sep"> / </span><span id="duration">0:00</span></span>
+        <span id="badges"><span id="speed-badge" class="badge" hidden></span><span id="loop-badge" class="badge" hidden>A–B</span><span id="repeat-badge" class="badge" hidden>Repeat</span></span>
+        <span class="spacer"></span>
         <div class="volume">
             <button type="button" id="mute" class="icon" title="Mute (M)" aria-label="Mute">
                 <svg class="i-volume" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="wave1" d="M16 9a4 4 0 0 1 0 6"/><path class="wave2" d="M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
                 <svg class="i-muted" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="cross" d="M16.5 9.5l5 5m0-5l-5 5"/></svg>
             </button>
-            <input type="range" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Volume" title="Volume (↑ ↓)">
-            <canvas id="meters" width="8" height="24" title="Level" aria-hidden="true"></canvas>
+            <div class="level">
+                <canvas id="meters" title="Level (left, right)" aria-hidden="true"></canvas>
+                <input type="range" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Volume" title="Volume (↑ ↓)">
+            </div>
         </div>
-        <span id="time"><span id="current">0:00</span><span class="sep"> / </span><span id="duration">0:00</span></span>
-        <span id="badges"><span id="speed-badge" class="badge" hidden></span><span id="loop-badge" class="badge" hidden>A–B</span><span id="repeat-badge" class="badge" hidden>Repeat</span></span>
-        <span class="spacer"></span>
         <button type="button" id="menu-button" class="icon" title="Settings" aria-label="Settings" aria-haspopup="menu" aria-expanded="false">
             <svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1L11 21h4l.4-2.7a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
         </button>
