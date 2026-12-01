@@ -16,6 +16,13 @@ include(FetchContent)
 set(KAAPLAY_UNIAPI_REPOSITORY "https://github.com/bouncyball-git/uniapi.git" CACHE STRING "uniapi's git repository")
 set(KAAPLAY_UNIAPI_TAG "d741ca87cb5722f54b52b2cc805b460591f64872" CACHE STRING
     "uniapi commit, tag or branch (d741ca8: Window::setUnderlay)")
+# MSVC's Debug: without /RTC1 (its run-time checks). uniapi builds its embed tool with /O2 in every
+# build type (it runs at each build), and cl refuses /O2 together with /RTC1.
+if(MSVC)
+    foreach(flags CMAKE_C_FLAGS_DEBUG CMAKE_CXX_FLAGS_DEBUG)
+        string(REPLACE "/RTC1" "" ${flags} "${${flags}}")
+    endforeach()
+endif()
 set(UNIAPI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(UNIAPI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(uniapi GIT_REPOSITORY "${KAAPLAY_UNIAPI_REPOSITORY}" GIT_TAG "${KAAPLAY_UNIAPI_TAG}")
@@ -54,10 +61,11 @@ endif()
 # --- The player ---------------------------------------------------------------------------
 find_package(Threads REQUIRED)
 
-# The self-test (KAAPlay --selftest=<folder>, .\build.ps1 test): in development builds (ON), not
-# in a final release (OFF: build.ps1 -Final). OFF leaves out its C++ (KAAPLAY_TESTS) and embeds
-# web/ without its "// #if TESTS" regions and "// #file TESTS" files (cmake/strip_tests.cmake).
-option(KAAPLAY_TESTS "The self-test in the program (OFF: a final release without it)" ON)
+# The self-test (KAAPlay --selftest=<folder>, build.ps1 -Debug test, build.sh --debug test): only
+# in the debug build (ON). A release (OFF, the default) has none of it: not its C++ (KAAPLAY_TESTS),
+# nor its switches, and web/ is embedded without its "// #if TESTS" regions and "// #file TESTS"
+# files (cmake/strip_tests.cmake).
+option(KAAPLAY_TESTS "The self-test and its switches in the program (the debug build)" OFF)
 option(KAAPLAY_EMBED_WEB "Compile web/ into the program (OFF serves it from the source folder: edit and press F5)" ON)
 if(NOT KAAPLAY_TESTS AND NOT KAAPLAY_EMBED_WEB)
     message(FATAL_ERROR "KAAPLAY_TESTS=OFF needs KAAPLAY_EMBED_WEB=ON (served from the source folder, the page has its tests)")

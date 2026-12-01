@@ -57,41 +57,59 @@ Measured on this machine (RTX-class GPU, WebView2, 1080p/720p test clips): the a
 the timestamp of the picture on screen agree to within ±3 ms. Exact seeks take 30–150 ms with
 hardware decoding.
 
-## Building (Windows)
+## Building
+
+One `build` folder: `build/release` (the default) and `build/debug`. The release has no self-test:
+none of its code, nor its switches (`--selftest`, `--remote-debugging-port`), and `web/` is
+embedded without its `// #if TESTS` regions. The debug build (unoptimised) carries them all.
+CMake downloads [uniapi](https://github.com/bouncyball-git/uniapi) at the commit
+`KAAPLAY_UNIAPI_TAG` names (a local checkout instead: `-DFETCHCONTENT_SOURCE_DIR_UNIAPI=<folder>`).
+
+### Windows
 
 Requirements: Visual Studio 2022 or Build Tools with "Desktop development with C++", and the
-WebView2 Runtime (preinstalled on Windows 11). CMake downloads
-[uniapi](https://github.com/bouncyball-git/uniapi) at the commit `KAAPLAY_UNIAPI_TAG` names (a
-local checkout instead: `-DFETCHCONTENT_SOURCE_DIR_UNIAPI=<folder>`).
+WebView2 Runtime (preinstalled on Windows 11).
 
 ```
-.\build.ps1                 # configure + build into build\  (first time: downloads FFmpeg 8.1 LGPL, ~40 MB)
-.\build.ps1 test            # build, then run the self-test (silent; see Testing)
+.\build.ps1                       # the release, into build\release (first time: downloads FFmpeg 8.1 LGPL, ~40 MB)
 .\build.ps1 run -- C:\Videos\clip.mkv
-.\build.ps1 -Final          # a release without the self-test, into build-final\
-.\build.ps1 clean build -Config Debug
+.\build.ps1 -Debug                # the debug build, into build\debug
+.\build.ps1 -Debug test           # the debug build, then the self-test (silent; see Testing)
+.\build.ps1 -Debug clean build
 ```
 
 FFmpeg comes from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (LGPL, shared).
 To use another build, pass `-DFFMPEG_ROOT=<folder with include\, lib\, bin\>` to CMake. Its
 DLLs are copied next to `KAAPlay.exe`.
 
-Linux and macOS: FFmpeg's development packages are found through pkg-config
-(`libavformat-dev libavcodec-dev libavfilter-dev libswscale-dev libswresample-dev`), then
-`cmake -S . -B build && cmake --build build`. These platforms haven't been tried yet.
+### macOS and Linux
+
+```
+./build.sh                        # the release, into build/release
+./build.sh run -- ~/Videos/clip.mkv
+./build.sh --debug test           # the debug build, then the self-test
+./build.sh --gtk=3                # Linux: on GTK 3 (auto: GTK 4 when installed)
+```
+
+FFmpeg's development files are found through pkg-config; `build.sh`'s head lists the packages
+(Homebrew, Arch/Manjaro, Debian/Ubuntu). Pictures are drawn by the page there (WebGL): the native
+output under the page and its HDR10 are Windows-only so far. Not tried on these platforms yet.
 
 ## Using it
 
 ```
 KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
-        [--profile=<folder>] [--devtools] [--remote-debugging-port=9222]
+        [--profile=<folder>] [--devtools]
+KAAPlay --selftest=<folder> | --remote-debugging-port=9222     (the debug build only)
 ```
 
 Files can also be dropped on the window or opened with **O**. The window remembers where it was.
 The transport is |< [ < ▶ > ] >|, as in MLVRaw Lab: previous clip in the folder, set the in point,
 one frame back, play, one frame on, set the out point, next clip (Alt+click on [ or ] clears that
-point; a point set lights its button blue; on the seek bar the range is a see-through blue box, as
-MLVRaw Lab shows it in its orange, and a point set alone a blue mark). After the speed: Repeat (pressed while on) and, while a
+point; a point set lights its button). The range works as MLVRaw Lab's: the whole file until a
+point is set, then painted on the seek bar as a see-through blue box: the in point alone, from it
+to the end; with the out point, from in to out. A point never passes the other (it stops at it);
+Alt+click puts it back to the file's edge. After the speed: Repeat (pressed while on) and, while a
 range is set, Clear. After the time, the playback speed: its value above a wheel, as in MLVRaw Lab (¼× to
 4×, the sound keeps its pitch): drag the wheel (Ctrl: finer; it snaps to 1×), or scroll it (whole
 speeds above 1×, quarters below; Ctrl: quarters and tenths); double-click it or click the value
@@ -148,13 +166,14 @@ draws them). `--hdr` (native HDR video): `auto` gives a screen in HDR mode HDR10
 an SDR one, `on` always HDR10 (Windows then maps it to an SDR screen itself, by clipping), `off`
 always tone mapped. `--mute` plays nothing audible without touching the saved volume. `--profile=<folder>` gives the
 web engine a profile of its own (settings, storage), so a second instance can run beside the first
-(and get its own `--remote-debugging-port`). `--devtools` enables F12; in
-the console, `kaaplay` holds the player's state and functions. `--remote-debugging-port` lets
-tools drive the page over the DevTools protocol.
+(and, in the debug build, its own `--remote-debugging-port`). `--devtools` enables F12; in
+the console, `kaaplay` holds the player's state and functions. `--remote-debugging-port` (debug
+build) lets tools drive the page over the DevTools protocol.
 
 ## Testing
 
-`.\build.ps1 test` runs `KAAPlay --selftest=build\selftest`: the program writes its own test
+`.\build.ps1 -Debug test` (`./build.sh --debug test`) runs `KAAPlay --selftest=build/debug/selftest`
+in the debug build: the program writes its own test
 clips with FFmpeg's encoders (`src/testing.cpp`: MPEG-2 with B-frames, AAC, a DVD and a SubRip
 track; FFV1 10-bit; ProRes 4:2:2 10-bit; 641×361 4:4:4; FLAC; a broken file), then the page
 (`web/selftest.js`) plays them through every feature, silently, with its own profile. Each
@@ -173,8 +192,8 @@ shown. It checks:
 - hidden playback, an unreadable file, and scrubbing and switching files quickly.
 
 It writes `report.json` (every step's measurements) and `summary.txt`; the exit code is 0 when
-every step passed. A final build (`-Final`, CMake `-DKAAPLAY_TESTS=OFF`) has none of it: the C++
-is left out, and `web/` is embedded without its `// #if TESTS` regions and `// #file TESTS`
+every step passed. The release (CMake `-DKAAPLAY_TESTS=OFF`, the default) has none of it: the C++
+and its switches are left out, and `web/` is embedded without its `// #if TESTS` regions and `// #file TESTS`
 files (`cmake/strip_tests.cmake`, from MLVRaw Lab).
 
 Measured here (RTX-class GPU, WebView2 158): sync within ±8 ms (0.1 ms on average) at 25 fps;

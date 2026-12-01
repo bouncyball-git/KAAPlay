@@ -417,33 +417,48 @@ export async function runSelfTest(k, config) {
 
     await step('[ ] buttons, clear, repeat (as MLVRaw Lab\'s)', async () => {
         const $ = (id) => document.getElementById(id);
-        const marks = () => ({ in: state.loop.in, out: state.loop.out, inLit: $('mark-in').classList.contains('set'),
-                               outLit: $('mark-out').classList.contains('set'), clearShown: !$('clear-range').hidden,
-                               barIn: !$('seek').querySelector('.mark.in').hidden, barOut: !$('seek').querySelector('.mark.out').hidden,
-                               box: !$('seek').querySelector('.loop').hidden });
+        const seekBar = $('seek');
+        const end = state.info.duration;
+        // The painted range, in seconds of the file, from the box's two ends on the bar.
+        const marks = () => {
+            const box = seekBar.querySelector('.loop');
+            return { in: state.loop.in, out: state.loop.out, inLit: $('mark-in').classList.contains('set'),
+                     outLit: $('mark-out').classList.contains('set'), clearShown: !$('clear-range').hidden, box: !box.hidden,
+                     from: round(Number(seekBar.style.getPropertyValue('--in')) * end, 2),
+                     to: round(Number(seekBar.style.getPropertyValue('--out')) * end, 2) };
+        };
         await pause();
         await seekExact(1);
         $('mark-in').click();
+        const inOnly = marks();
+        check(Math.abs(inOnly.in - 1) < 0.001 && inOnly.inLit && !inOnly.outLit && inOnly.box && inOnly.from === 1 &&
+              inOnly.to === round(end, 2), 'in alone: painted from it to the end', inOnly);
         await seekExact(2);
         $('mark-out').click();
         const set = marks();
-        check(Math.abs(set.in - 1) < 0.001 && Math.abs(set.out - 2) < 0.001 && set.inLit && set.outLit && set.clearShown &&
-              set.box && !set.barIn && !set.barOut, 'both points set, lit, the range a box on the bar, clear shown', set);
-        const range = getComputedStyle($('seek').querySelector('.loop'));
-        check(range.backgroundColor === 'rgba(76, 141, 255, 0.28)', 'the range is blue (the accent), as MLVRaw Lab shows its own', range.backgroundColor);
+        check(Math.abs(set.out - 2) < 0.001 && set.inLit && set.outLit && set.clearShown && set.box && set.from === 1 && set.to === 2,
+              'out too: painted from in to out', set);
+        const colour = getComputedStyle(seekBar.querySelector('.loop')).backgroundColor;
+        check(colour === 'rgba(76, 141, 255, 0.28)', 'the range is blue', colour);
+        await seekExact(0.5);
+        $('mark-out').click();
+        const clamped = marks();
+        check(Math.abs(clamped.out - 1) < 0.001 && clamped.from === 1 && clamped.to === 1, 'an out point before the in point stops at it', clamped);
+        await seekExact(2);
+        $('mark-out').click();
         $('mark-in').dispatchEvent(new MouseEvent('click', { altKey: true, bubbles: true }));
         const altCleared = marks();
-        check(altCleared.in === null && !altCleared.inLit && altCleared.out !== null && altCleared.clearShown &&
-              !altCleared.box && altCleared.barOut, 'Alt+click clears the in point only (the out point a mark)', altCleared);
+        check(altCleared.in === null && !altCleared.inLit && Math.abs(altCleared.out - 2) < 0.001 && altCleared.clearShown &&
+              altCleared.box && altCleared.from === 0 && altCleared.to === 2, 'Alt+click puts the in point back to the start', altCleared);
         $('clear-range').click();
         const cleared = marks();
-        check(cleared.in === null && cleared.out === null && !cleared.clearShown && !cleared.barOut, 'clear takes both away', cleared);
+        check(cleared.in === null && cleared.out === null && !cleared.clearShown && !cleared.box, 'clear: the whole file again, nothing painted', cleared);
         $('repeat').click();
         const on = { repeat: state.repeat, pressed: $('repeat').getAttribute('aria-pressed') };
         $('repeat').click();
         const off = { repeat: state.repeat, pressed: $('repeat').getAttribute('aria-pressed') };
         check(on.repeat && on.pressed === 'true' && !off.repeat && off.pressed === 'false', 'repeat toggles', { on, off });
-        return { set, altCleared, cleared, on, off };
+        return { inOnly, set, clamped, altCleared, cleared, on, off };
     });
 
     await step('in and out points loop', async () => {

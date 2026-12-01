@@ -1,12 +1,15 @@
 // KAAPlay: a video player whose UI is a web page (uniapi) and whose decoding is FFmpeg's.
 //
 //   KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
-//           [--profile=<folder>] [--devtools] [--remote-debugging-port=N]
+//           [--profile=<folder>] [--devtools]
 //   --video  native (the default): pictures the GPU decoded are drawn under the page, natively
 //            (Windows); web: every picture is copied into the page and drawn with WebGL
 //   --hdr    HDR video drawn natively: auto (HDR10 to a screen in HDR mode, else tone mapped),
 //            on (always HDR10), off (always tone mapped to SDR)
-//   KAAPlay --selftest=<folder>          (development builds) runs the self-test, see web/selftest.js
+// The debug build (KAAPLAY_TESTS) also takes, for testing:
+//   --selftest=<folder>          runs the self-test, see web/selftest.js
+//   --remote-debugging-port=N    lets tools drive the page (DevTools protocol)
+// A release has neither, nor the self-test's code.
 //
 // What the page calls (web/player.js):
 //   configure({sampleRate, norm16})  the page's audio rate and WebGL abilities; opens a pending file
@@ -117,10 +120,12 @@ int main() {
             devTools = true;
         } else if (arg == "--mute") {
             mute = true;  // nothing heard (testing); the saved volume stays as it is
+#ifdef KAAPLAY_TESTS
         } else if (arg.rfind("--remote-debugging-port=", 0) == 0) {
             browserArguments += " " + arg;  // drive the page from outside (DevTools protocol)
         } else if (arg.rfind("--selftest=", 0) == 0) {
             selftest = arg.substr(11);
+#endif
         } else if (arg.rfind("--profile=", 0) == 0) {
             profile = arg.substr(10);  // a profile of its own: settings, storage (two instances side by side)
         } else if (!arg.empty() && arg[0] != '-' && file.empty()) {
@@ -159,11 +164,6 @@ int main() {
         // Its own profile (settings, storage) and window place, not the user's.
         options.dataDirectory = (fs::u8path(selftest) / "profile").u8string();
         options.rememberPlacement.clear();
-    }
-#else
-    if (!selftest.empty()) {
-        std::fprintf(stderr, "KAAPlay: this build has no self-test\n");
-        return 2;
     }
 #endif
 

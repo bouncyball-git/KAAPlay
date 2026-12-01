@@ -295,10 +295,11 @@ function tick(now) {
 }
 
 function checkLoop(t) {
-    const { in: a, out: b } = state.loop;
-    if (a === null || b === null || state.loopSeeking || t < b) return;
+    // An out point set: round from it to the in point (or the start). Without one the range ends
+    // with the file (and repeat goes back to the in point).
+    if (state.loop.out === null || state.loopSeeking || t < state.loop.out) return;
     state.loopSeeking = true;
-    seek(a, true).finally(() => { state.loopSeeking = false; });
+    seek(loopRange().in, true).finally(() => { state.loopSeeking = false; });
 }
 
 function checkEnded(now) {
@@ -645,12 +646,20 @@ function cycleSubtitles() {
 
 // --- In and out points, repeat -----------------------------------------------------------------
 
+// The range as MLVRaw Lab has it: always one, the whole file until a point is set; a point not
+// set is the file's edge (in: the start, out: the end).
+function loopRange() {
+    return { in: state.loop.in ?? 0, out: state.loop.out ?? duration() };
+}
+const hasLoopRange = () => state.loop.in !== null || state.loop.out !== null;
+
+// As MLVRaw Lab's setIn / setOut: the in point never past the out point, nor the out point before
+// the in point (here, clamped to it).
 function setLoopPoint(which, at = currentTime()) {
     if (!state.info) return;
-    state.loop[which] = at;
-    const { in: a, out: b } = state.loop;
-    if (a !== null && b !== null && b <= a) state.loop[which === 'in' ? 'out' : 'in'] = null;  // (crossed: the other goes)
-    toast(`${which === 'in' ? 'In' : 'Out'} point ${formatTime(at, true)}`);
+    const r = loopRange();
+    state.loop[which] = which === 'in' ? Math.min(at, r.out) : Math.max(at, r.in);
+    toast(`${which === 'in' ? 'In' : 'Out'} point ${formatTime(state.loop[which], true)}`);
     updateLoopMarks();
 }
 
@@ -659,7 +668,7 @@ function clearLoop() {
     updateLoopMarks();
 }
 
-// One point gone (Alt+click on its button).
+// One point back to the file's edge (Alt+click on its button).
 function clearLoopPoint(which) {
     if (state.loop[which] === null) return;
     state.loop[which] = null;
@@ -673,17 +682,16 @@ function toggleRepeat() {
     updateRangeButtons();
 }
 
+// The range painted on the seek bar (as MLVRaw Lab's showPosition): from in to out, while it isn't
+// the whole file. In set alone: from it to the end; out alone: from the start to it.
 function updateLoopMarks() {
     const seekBar = $('seek');
     const end = duration();
-    const { in: a, out: b } = state.loop;
+    const r = loopRange();
     const fraction = (t) => (end > 0 ? Math.min(1, Math.max(0, t / end)) : 0);
-    if (a !== null) seekBar.style.setProperty('--in', fraction(a).toFixed(5));
-    if (b !== null) seekBar.style.setProperty('--out', fraction(b).toFixed(5));
-    const both = a !== null && b !== null;  // the box shows them both; a point alone is a mark
-    seekBar.querySelector('.mark.in').hidden = a === null || both;
-    seekBar.querySelector('.mark.out').hidden = b === null || both;
-    seekBar.querySelector('.loop').hidden = !both;
+    seekBar.style.setProperty('--in', fraction(r.in).toFixed(5));
+    seekBar.style.setProperty('--out', fraction(r.out).toFixed(5));
+    seekBar.querySelector('.loop').hidden = !hasLoopRange();
     updateRangeButtons();
 }
 
@@ -724,12 +732,12 @@ async function saveFrame(path = '') {
 }
 
 async function exportRange(path = '') {
-    const { in: a, out: b } = state.loop;
     if (!state.info) return null;
-    if (a === null || b === null) {
-        toast('Set an in point ([) and an out point (]) first');
+    if (!hasLoopRange()) {
+        toast('Set an in point ([) or an out point (]) first');
         return null;
     }
+    const { in: a, out: b } = loopRange();
     state.exporting = true;
     try {
         const result = await app.native.exportRange(a, b, path);
@@ -1056,11 +1064,10 @@ function renderMenu() {
         for (const t of info.tracks.subtitles) {
             menu.append(button(trackLabel(t), t.index === info.subtitleTrack, () => selectTracks(currentAudio(), t.index)));
         }
-        const { in: a, out: b } = state.loop;
         section('Save');
         menu.append(button('Save frame as PNG…   Ctrl+S', false, () => { closeMenu(); saveFrame(); }, 'item', !hasVideo()));
         menu.append(button('Export in–out range…   Ctrl+E', false, () => { closeMenu(); exportRange(); }, 'item',
-                           a === null || b === null || state.exporting));
+                           !hasLoopRange() || state.exporting));
     }
     // Help: the heading itself opens the keys.
     const help = document.createElement('h3');

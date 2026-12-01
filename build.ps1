@@ -2,35 +2,37 @@
 .SYNOPSIS
     Builds KAAPlay (Windows). Actions run in order; with none, it builds.
 
-        .\build.ps1 [clean] [build] [test] [run] [-Config Release|Debug] [-Final] [-- <arguments for KAAPlay>]
+        .\build.ps1 [clean] [build] [test] [run] [-Debug] [-- <arguments for KAAPlay>]
 
-    clean   deletes the build folder
-    build   configures (first time: downloads FFmpeg, nlohmann/json, the WebView2 SDK) and builds
-    test    builds, then runs the self-test (KAAPlay --selftest, silent) into <build>\selftest and
-            prints its summary; fails if a step did
+    clean   deletes this build's folder
+    build   configures (first time: downloads FFmpeg, uniapi, nlohmann/json, the WebView2 SDK) and
+            builds
+    test    builds, then runs the self-test (KAAPlay --selftest, silent) into build\debug\selftest
+            and prints its summary; fails if a step did. Debug build only.
     run     builds, then starts KAAPlay with the arguments after --
 
-    -Final  a release without the self-test (KAAPLAY_TESTS=OFF: web/ embedded without its
-            "// #if TESTS" regions), in build-final. No test action.
+    Without -Debug: the release, in build\release. No self-test in it: none of its code, nor its
+            switches (--selftest, --remote-debugging-port), and web\ embedded without its
+            "// #if TESTS" regions.
+    -Debug  the debug build, in build\debug: compiled without optimisation, with the self-test.
 #>
-[CmdletBinding(PositionalBinding = $false)]
-param(
-    [ValidateSet('Release', 'Debug', 'RelWithDebInfo')][string]$Config = 'Release',
-    [switch]$Final,
-    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Actions
-)
+# (A plain script, not [CmdletBinding()]: there -Debug is PowerShell's own common parameter.)
+param([switch]$Debug)
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
-$BuildDir = Join-Path $Root $(if ($Final) { 'build-final' } else { 'build' })
+$Config = if ($Debug) { 'Debug' } else { 'Release' }
+$BuildDir = Join-Path $Root "build\$($Config.ToLower())"
 
+# The actions first; whatever follows (after --, which PowerShell itself takes away) is KAAPlay's.
+$Actions = @()
 $runArgs = @()
-$split = [array]::IndexOf($Actions, '--')
-if ($split -ge 0) {
-    $runArgs = $Actions[($split + 1)..($Actions.Count - 1)]
-    $Actions = if ($split -gt 0) { $Actions[0..($split - 1)] } else { @() }
+foreach ($arg in $args) {
+    if ($runArgs.Count -eq 0 -and $arg -in 'clean', 'build', 'test', 'run') { $Actions += $arg }
+    elseif ($arg -ne '--') { $runArgs += $arg }
 }
+if ($runArgs.Count -and $Actions -notcontains 'run') { throw "unknown action: $($runArgs[0]) (clean, build, test, run)" }
 if (-not $Actions) { $Actions = @('build') }
-if ($Final -and $Actions -contains 'test') { throw 'A final build has no self-test: run test without -Final' }
+if (-not $Debug -and $Actions -contains 'test') { throw 'The release has no self-test: .\build.ps1 -Debug test' }
 
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
@@ -61,11 +63,11 @@ function Use-VisualStudio {
 function Invoke-Build {
     Use-VisualStudio
     if (-not (Test-Path (Join-Path $BuildDir 'CMakeCache.txt'))) {
-        $tests = if ($Final) { 'OFF' } else { 'ON' }
-        Step "Configure ($Config$(if ($Final) { ', final: no self-test' })) in $BuildDir"
+        $tests = if ($Debug) { 'ON' } else { 'OFF' }
+        Step "Configure ($Config$(if ($Debug) { ', with the self-test' } else { ', no self-test' })) in $BuildDir"
         Run cmake -S $Root -B $BuildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DKAAPLAY_TESTS=$tests"
     }
-    Step 'Build'
+    Step "Build ($Config)"
     Run cmake --build $BuildDir
 }
 
@@ -83,7 +85,7 @@ function Invoke-Test {
 
 foreach ($action in $Actions) {
     switch ($action) {
-        'clean' { Step 'Clean'; if (Test-Path $BuildDir) { Remove-Item -Recurse -Force $BuildDir } }
+        'clean' { Step "Clean $BuildDir"; if (Test-Path $BuildDir) { Remove-Item -Recurse -Force $BuildDir } }
         'build' { Invoke-Build }
         'test' { Invoke-Test }
         'run' {

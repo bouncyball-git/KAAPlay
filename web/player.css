@@ -395,8 +395,8 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 
 
 
-/* The in-out range as MLVRaw Lab shows it: a see-through box a little taller than the bar, in the
-   accent colour (blue here, MLVRaw Lab's orange there). A point set alone is a mark. */
+/* The in-out range as MLVRaw Lab shows it: a see-through box a little taller than the bar, from the
+   in point (or the start) to the out point (or the end), in blue (MLVRaw Lab's orange there). */
 #seek .loop {
     position: absolute;
     top: 5px;
@@ -409,18 +409,6 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
     pointer-events: none;
 }
 #seek .loop[hidden] { display: none; }
-#seek .mark {
-    position: absolute;
-    top: 3px;
-    width: 2px;
-    height: 12px;
-    margin-left: -1px;
-    border-radius: 1px;
-    background: var(--accent);
-}
-#seek .mark.in { left: calc(var(--in, 0) * 100%); }
-#seek .mark.out { left: calc(var(--out, 0) * 100%); }
-#seek .mark[hidden] { display: none; }
 
 /* --- Playback speed: its value above a wheel (MLVRaw Lab's) --- */
 
@@ -470,8 +458,8 @@ button.icon svg .line {
     stroke-linejoin: round;
 }
 button.icon svg .line.thin { stroke-width: 2; }
-#mark-in.set, #mark-out.set { color: var(--accent); }   /* the range's colour on the seek bar */
-#clear-range { color: var(--accent); }
+#mark-in.set, #mark-out.set { color: #ffd60a; }   /* the marks' colour on the seek bar */
+#clear-range { color: #ffd60a; }
 #clear-range[hidden] { display: none; }
 button.icon.toggle[aria-pressed="true"] { color: var(--accent); background: rgba(76, 141, 255, 0.18); }
 #repeat { margin-left: 8px; }
