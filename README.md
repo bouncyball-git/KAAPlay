@@ -110,15 +110,15 @@ where that wouldn't fit the screen), so there are no bars, and resizing keeps th
 full screen or maximised. It is never narrower than its controls' row needs (1100 px): a video
 too tall for that gets bars beside it.
 The transport is |< [ < ▶ > ] >|, as in MLVRaw Lab: previous clip in the folder, set the in point,
-one frame back, play, one frame on, set the out point, next clip (Alt+click on [ or ] clears that
-point; a point set lights its button). The range works as MLVRaw Lab's: the whole file until a
-point is set, then painted in the seek bar in a light shade of the progress's blue: the in point
-alone, from it to the end; with the out point, from in to out. The progress (solid blue) then
-shows only inside the range, from the in point to the playhead. A point never passes the other
-(it stops at it); Alt+click puts it back to the file's edge. After the transport: Repeat (pressed
-while on); then the timecode, as MLVRaw Lab's: HH:MM:SS:FF of the picture shown, and of the whole
-(HH:MM:SS.mmm for sound only); while a range is set, Clear after it. Centred between those and the
-mute button, the playback speed, its value above a slim wheel as in MLVRaw Lab (¼× to 4×, the sound
+one frame back, play, one frame on, set the out point, next clip (a point set lights its button
+blue). The range works as MLVRaw Lab's: the whole file until a point is set, then painted solid in
+the seek bar, in the progress's own blue: the in point alone, from it to the end; with the out
+point, from in to out; outside it no blue, and the playhead's knob stays shown. A point never
+passes the other (it stops at it). Alt+click on [ or ] puts that point back to the file's edge;
+a double-click on either (or \) clears the range. After the transport: Repeat (pressed while on);
+then the timecode, as MLVRaw Lab's: HH:MM:SS:FF of the picture shown, and of the whole
+(HH:MM:SS.mmm for sound only). Centred between it and the mute
+button, the playback speed, its value above a slim wheel as in MLVRaw Lab (¼× to 4×, the sound
 keeps its pitch): drag the wheel (Ctrl: finer; it snaps to 1×), or scroll it (whole speeds
 above 1×, quarters below; Ctrl: quarters and tenths); double-click it or click the value for 1×.
 On the right, before the settings, the volume between its level meters: the left channel above
@@ -132,7 +132,7 @@ it, the right below. The settings button (gear) has the audio and subtitle track
 | , / . | one frame back / on (pauses; stepping back again is instant, from the step cache) |
 | P / N | previous / next clip in the folder (natural order: clip2 before clip10) |
 | - / = / Backspace | slower / faster / normal speed (the speed wheel's steps) |
-| [ / ] / \ | in point / out point (plays round between them) / clear |
+| [ / ] / \ | in point / out point (plays round between them) / clear (or double-click [ or ]) |
 | R | repeat: at the end, play again from the start (or the in point) |
 | A / C | next audio track / next subtitles (and off) |
 | ↑ / ↓, mouse wheel | volume |

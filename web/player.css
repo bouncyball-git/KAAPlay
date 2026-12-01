@@ -418,16 +418,18 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 
 
 
-/* The in-out range in the bar itself, the progress's blue made light: from the in point (or the
-   start) to the out point (or the end). */
+/* The in-out range in the bar itself, solid, in the progress's own blue: from the in point (or the
+   start) to the out point (or the end). With a range the playhead's knob stays shown (the progress
+   inside the range is the same blue). */
 #seek .loop {
     position: absolute;
     top: 0;
     bottom: 0;
     left: calc(var(--from, 0) * 100%);
     width: calc((var(--to, 1) - var(--from, 0)) * 100%);
-    background: rgba(76, 141, 255, 0.4);
+    background: var(--accent);
 }
+#seek.ranged .thumb { transform: scale(1); }
 #seek .loop[hidden] { display: none; }
 
 /* --- Playback speed: its value above a wheel (MLVRaw Lab's) --- */
@@ -479,7 +481,5 @@ button.icon svg .line {
 }
 button.icon svg .line.thin { stroke-width: 2; }
 #mark-in.set, #mark-out.set { color: var(--accent); }   /* set: the progress bar's blue */
-#clear-range { color: var(--accent); }
-#clear-range[hidden] { display: none; }
 button.icon.toggle[aria-pressed="true"] { color: var(--accent); background: rgba(76, 141, 255, 0.18); }
 #repeat { margin-left: 8px; }

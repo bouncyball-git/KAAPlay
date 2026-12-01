@@ -706,14 +706,15 @@ function updateLoopMarks() {
     updateRangeButtons();
 }
 
-// The in and out buttons lit while their point is set, clear shown while either is, repeat pressed.
+// The in and out buttons lit while their point is set, repeat pressed.
 function updateRangeButtons() {
     const { in: a, out: b } = state.loop;
     $('mark-in').classList.toggle('set', a !== null);
     $('mark-out').classList.toggle('set', b !== null);
-    $('mark-in').title = a === null ? 'Set the in point ([) — Alt+click clears it' : `In point ${formatTime(a, true)}: click to move it here ([), Alt+click clears it`;
-    $('mark-out').title = b === null ? 'Set the out point (]) — Alt+click clears it' : `Out point ${formatTime(b, true)}: click to move it here (]), Alt+click clears it`;
-    $('clear-range').hidden = a === null && b === null;
+    const how = 'Alt+click clears it, a double-click clears both (\\)';
+    $('mark-in').title = a === null ? `Set the in point ([) — ${how}` : `In point ${formatTime(a, true)}: click to move it here ([); ${how}`;
+    $('mark-out').title = b === null ? `Set the out point (]) — ${how}` : `Out point ${formatTime(b, true)}: click to move it here (]); ${how}`;
+    $('seek').classList.toggle('ranged', a !== null || b !== null);
     $('repeat').setAttribute('aria-pressed', String(state.repeat));
     $('mark-in').disabled = !state.info;
     $('mark-out').disabled = !state.info;
@@ -1193,7 +1194,14 @@ $('previous-clip').addEventListener('click', () => openNeighbour(-1));
 $('next-clip').addEventListener('click', () => openNeighbour(1));
 $('mark-in').addEventListener('click', (event) => (event.altKey ? clearLoopPoint('in') : setLoopPoint('in')));
 $('mark-out').addEventListener('click', (event) => (event.altKey ? clearLoopPoint('out') : setLoopPoint('out')));
-$('clear-range').addEventListener('click', () => { clearLoop(); toast('In and out cleared'); });
+// A double-click on either clears the range (its first click set the point: it goes too).
+for (const id of ['mark-in', 'mark-out']) {
+    $(id).addEventListener('dblclick', (event) => {
+        if (event.altKey) return;
+        clearLoop();
+        toast('In and out cleared');
+    });
+}
 $('repeat').addEventListener('click', toggleRepeat);
 $('open').addEventListener('click', () => openFile());
 $('welcome-open').addEventListener('click', () => openFile());

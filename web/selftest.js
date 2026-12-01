@@ -423,7 +423,7 @@ export async function runSelfTest(k, config) {
         const marks = () => {
             const box = seekBar.querySelector('.loop');
             return { in: state.loop.in, out: state.loop.out, inLit: $('mark-in').classList.contains('set'),
-                     outLit: $('mark-out').classList.contains('set'), clearShown: !$('clear-range').hidden, box: !box.hidden,
+                     outLit: $('mark-out').classList.contains('set'), knob: seekBar.classList.contains('ranged'), box: !box.hidden,
                      from: round(Number(seekBar.style.getPropertyValue('--from')) * end, 2),
                      to: round(Number(seekBar.style.getPropertyValue('--to')) * end, 2) };
         };
@@ -436,10 +436,11 @@ export async function runSelfTest(k, config) {
         await seekExact(2);
         $('mark-out').click();
         const set = marks();
-        check(Math.abs(set.out - 2) < 0.001 && set.inLit && set.outLit && set.clearShown && set.box && set.from === 1 && set.to === 2,
+        check(Math.abs(set.out - 2) < 0.001 && set.inLit && set.outLit && set.knob && set.box && set.from === 1 && set.to === 2,
               'out too: painted from in to out', set);
         const colour = getComputedStyle(seekBar.querySelector('.loop')).backgroundColor;
-        check(colour === 'rgba(76, 141, 255, 0.4)', 'the range is the progress blue, light', colour);
+        const progress = getComputedStyle(seekBar.querySelector('.fill')).backgroundColor;
+        check(colour === progress && colour === 'rgb(76, 141, 255)', 'the range is solid, the progress bar\'s own blue', { colour, progress });
         // The solid progress only inside the range: from the in point to the playhead (here at 2,
         // the out point: the whole range), and nothing of it before the in point.
         const bar = seekBar.querySelector('.track').getBoundingClientRect();
@@ -455,11 +456,20 @@ export async function runSelfTest(k, config) {
         $('mark-out').click();
         $('mark-in').dispatchEvent(new MouseEvent('click', { altKey: true, bubbles: true }));
         const altCleared = marks();
-        check(altCleared.in === null && !altCleared.inLit && Math.abs(altCleared.out - 2) < 0.001 && altCleared.clearShown &&
+        check(altCleared.in === null && !altCleared.inLit && Math.abs(altCleared.out - 2) < 0.001 && altCleared.knob &&
               altCleared.box && altCleared.from === 0 && altCleared.to === 2, 'Alt+click puts the in point back to the start', altCleared);
-        $('clear-range').click();
+        // A double-click on [ (its two clicks set the in point first) clears the range.
+        $('mark-in').click();
+        $('mark-in').click();
+        $('mark-in').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
         const cleared = marks();
-        check(cleared.in === null && cleared.out === null && !cleared.clearShown && !cleared.box, 'clear: the whole file again, nothing painted', cleared);
+        check(cleared.in === null && cleared.out === null && !cleared.knob && !cleared.box, 'a double-click on [ clears the range: the whole file again', cleared);
+        await seekExact(2);
+        $('mark-out').click();
+        $('mark-out').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        const clearedByOut = marks();
+        check(clearedByOut.in === null && clearedByOut.out === null && !clearedByOut.box, 'and one on ] too', clearedByOut);
+        check(!document.getElementById('clear-range'), 'no clear button');
         $('repeat').click();
         const on = { repeat: state.repeat, pressed: $('repeat').getAttribute('aria-pressed') };
         $('repeat').click();
@@ -721,7 +731,7 @@ export async function runSelfTest(k, config) {
         return { sync, refresh };
     });
 
-    await step('controls: |< [ < play > ] >| repeat, the timecode, clear, the speed centred; the fader between its meters, 0 dB under theirs', async () => {
+    await step('controls: |< [ < play > ] >| repeat, the timecode, the speed centred; the fader between its meters, 0 dB under theirs', async () => {
         await open('main');
         await pause();
         await seekExact(5.2);  // frame 130 at 25 fps
@@ -750,18 +760,8 @@ export async function runSelfTest(k, config) {
         check(repeat.left >= next.right && time.left > repeat.right && speed.left > time.right, 'after >|: repeat, then the time, then the speed', layout);
         const gapCentre = (time.right + mute.left) / 2;
         check(Math.abs((speed.left + speed.right) / 2 - gapCentre) < 2, 'the speed centred between the time and the mute button', { ...layout, gapCentre });
-        // With a range set, its clear button right after the timecode, the speed centred after it.
-        k.setLoopPoint('in', 1);
-        await sleep(30);
-        const clear = box('clear-range');
-        const speedWithClear = document.querySelector('#controls .speed').getBoundingClientRect();
-        const clearGap = (clear.right + box('mute').left) / 2;
-        k.clearLoop();
-        check(clear.width > 0 && clear.left >= box('time').right - 1 && speedWithClear.left > clear.right &&
-              Math.abs((speedWithClear.left + speedWithClear.right) / 2 - clearGap) < 2,
-              'the clear button after the timecode, the speed centred after it', { clear: [clear.left, clear.right], time: box('time').right, speed: [speedWithClear.left, speedWithClear.right] });
         check(wheel.height <= 9.5, 'the speed wheel is slim', layout);
-        // The window's narrowest (C++'s minWidth) still holds the whole row, the clear button too.
+        // The window's narrowest (C++'s minWidth) still holds the whole row.
         k.setLoopPoint('in', 1);
         await sleep(30);
         const row = document.querySelector('#controls .row');
