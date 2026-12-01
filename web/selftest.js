@@ -579,6 +579,64 @@ export async function runSelfTest(k, config) {
         });
     }
 
+    // A grey PQ signal (0..1) as SDR, the way both renderers tone map (BT.2390 to 203 nits from a
+    // 1000-nit peak, BT.1886), 0..255.
+    function sdrGrey(e, peak = 1000) {
+        const M1 = 2610 / 16384, M2 = (2523 / 4096) * 128, C1 = 3424 / 4096, C2 = (2413 / 4096) * 32, C3 = (2392 / 4096) * 32;
+        const clamp = (v) => Math.min(Math.max(v, 0), 1);
+        const toLinear = (v) => { const p = clamp(v) ** (1 / M2); return (Math.max(p - C1, 0) / (C2 - C3 * p)) ** (1 / M1); };
+        const toPq = (y) => { const p = clamp(y) ** M1; return ((C1 + C2 * p) / (1 + C3 * p)) ** M2; };
+        let nits = toLinear(e) * 10000;
+        const srcPq = toPq(peak / 10000);
+        const maxLum = toPq(203 / 10000) / srcPq;
+        if (nits > 1e-4 && maxLum < 1) {
+            const e1 = Math.min(toPq(nits / 10000) / srcPq, 1);
+            const ks = 1.5 * maxLum - 0.5;
+            let e2 = e1;
+            if (e1 > ks) {
+                const t = (e1 - ks) / (1 - ks);
+                e2 = (2 * t ** 3 - 3 * t ** 2 + 1) * ks + (t ** 3 - 2 * t ** 2 + t) * (1 - ks) + (-2 * t ** 3 + 3 * t ** 2) * maxLum;
+            }
+            nits = toLinear(e2 * srcPq) * 10000;
+        }
+        return 255 * clamp(nits / 203) ** (1 / 2.4);
+    }
+
+    await step('HDR (PQ): tone mapped to SDR, natively and in the page alike', async () => {
+        const grab = async () => {
+            await open('pq');
+            await pause();
+            await seekExact(1);
+            check(state.lastMeta.trc === 'pq', 'the picture is PQ', state.lastMeta);
+            return { native: !!state.lastMeta.native, ...(await readback()) };
+        };
+        // The grey ramp (the picture's top quarter): its code values read as PQ.
+        const ramp = ({ w, h, pixels }) => [0.25, 0.4, 0.5, 0.6, 0.75].map((f) => {
+            const x = Math.round(f * (w - 1));
+            const o = ((h - 1 - Math.round(h * 0.14)) * w + x) * 4;
+            const code = Math.round(16 + (219 * x) / (w - 1));
+            return { code, got: pixels[o], expected: Math.round(sdrGrey((code - 16) / 219)) };
+        });
+        const first = await grab();
+        check(frameNumber(first) === 25, 'frame 25 at 1 s', { frame: frameNumber(first) });
+        const output = first.native ? (await app.native.stats()).native.output : 'web';
+        const firstRamp = ramp(first);
+        check(firstRamp.every((r) => Math.abs(r.got - r.expected) <= 4), 'the grey ramp tone mapped (not washed out)', firstRamp);
+        if (!first.native) return { output, ramp: firstRamp };
+        // The page's way: the same SDR picture.
+        const web = await withWebOutput(grab);
+        check(!web.native, 'drawn by the page');
+        let sum = 0;
+        for (let i = 0; i < first.pixels.length; i += 4) {
+            sum += Math.max(Math.abs(first.pixels[i] - web.pixels[i]), Math.abs(first.pixels[i + 1] - web.pixels[i + 1]),
+                            Math.abs(first.pixels[i + 2] - web.pixels[i + 2]));
+        }
+        const mean = round(sum / (first.pixels.length / 4), 2);
+        check(mean < 1.5, 'native and page tone mapping agree', { mean });
+        check(['tonemapped', 'hdr10'].includes(output), 'the native output took the HDR way', { output });
+        return { output, ramp: firstRamp, nativeVsPage: mean };
+    });
+
     await step('sound only (FLAC 44.1 kHz, resampled)', async () => {
         const info = await open('tone');
         check(!info.video && info.audio.sampleRate === 44100, 'sound only', info);

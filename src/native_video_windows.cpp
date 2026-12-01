@@ -8,12 +8,14 @@
 
 #include "native_video.hpp"
 
+#include "native_hdr_windows.hpp"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <d3d11_1.h>
-#include <dxgi1_2.h>
+#include <dxgi1_6.h>
 #include <wrl/client.h>
 
 extern "C" {
@@ -24,6 +26,8 @@ extern "C" {
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstring>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -108,6 +112,20 @@ struct NativeVideo::Impl {
         ComPtr<ID3D11VideoProcessorInputView> view;
     };
     std::map<std::pair<ID3D11Texture2D*, UINT>, Input> inputs;
+
+    // HDR pictures (PQ, HLG): drawn by HdrRenderer; on an HDR screen into the swap chain made
+    // 10-bit PQ BT.2020 (with the picture's HDR10 metadata), otherwise tone mapped.
+    HdrRenderer hdr;
+    bool hdrTried = false;
+    std::string hdrError;
+    bool chainHdr10 = false;  // the swap chain is R10G10B10A2 in G2084 P2020 now
+    DXGI_HDR_METADATA_HDR10 chainMetadata{};
+    bool screenHdr = false;   // the window's screen is in HDR mode (Windows' "Use HDR")
+    float screenPeak = 0;     // its peak brightness, nits
+    std::chrono::steady_clock::time_point screenChecked{};
+    HWND window = nullptr;
+    std::atomic<int> hdrMode{0};  // setHdrMode's
+    std::atomic<int> lastOutput{0};  // 0 none, 1 SDR (video processor), 2 HDR10, 3 tone mapped
 
     struct Picture {
         AVFrame* frame = nullptr;
@@ -230,12 +248,12 @@ struct NativeVideo::Impl {
         target.Reset();
     }
 
-    bool makeTargets() {
-        if (target && output) return true;
+    bool makeTargets(bool forProcessor = true) {
+        if (target && (output || !forProcessor)) return true;
         ComPtr<ID3D11Texture2D> buffer;
         if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&buffer)))) return false;
         if (!target && FAILED(device->CreateRenderTargetView(buffer.Get(), nullptr, &target))) return false;
-        if (enumerator && !output) {
+        if (forProcessor && enumerator && !output) {
             D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC desc{};
             desc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
             if (FAILED(videoDevice->CreateVideoProcessorOutputView(buffer.Get(), enumerator.Get(), &desc, &output))) {
@@ -301,12 +319,18 @@ struct NativeVideo::Impl {
         std::lock_guard<std::recursive_mutex> lock(gpu);
         if (!swapChain || width <= 0 || height <= 0) return;
         bool drawn = false;
-        if (frame && hasRect && rect.right > rect.left && rect.bottom > rect.top) {
+        const bool visible = frame && hasRect && rect.right > rect.left && rect.bottom > rect.top;
+        if (visible && HdrRenderer::IsHdr(frame) && hdrReady()) {
+            drawn = drawHdr(frame);
+            if (!drawn) ++errors;
+        } else if (visible) {
+            if (!setChain(false)) return;
             drawn = blit(frame);
+            if (drawn) lastOutput = 1;
             if (!drawn) ++errors;
         }
         if (!drawn) {
-            if (!makeTargets()) return;
+            if (!makeTargets(false)) return;
             const float black[4] = {0, 0, 0, 1};
             context->ClearRenderTargetView(target.Get(), black);
         }
@@ -316,6 +340,106 @@ struct NativeVideo::Impl {
             if (errors < 5) std::fprintf(stderr, "KAAPlay: native video Present failed: 0x%08lx\n", static_cast<unsigned long>(hr));
         }
         if (drawn) ++presented;
+    }
+
+    // --- HDR ---
+
+    bool hdrReady() {
+        if (!hdrTried) {
+            hdrTried = true;
+            if (!hdr.init(device.Get(), hdrError)) {
+                std::fprintf(stderr, "KAAPlay: HDR pictures go through the video processor: %s\n", hdrError.c_str());
+            }
+        }
+        return hdr.ready();
+    }
+
+    // The swap chain as 10-bit PQ BT.2020 (an HDR picture on an HDR screen) or 8-bit sRGB.
+    bool setChain(bool hdr10) {
+        if (hdr10 == chainHdr10) return true;
+        releaseTargets();
+        const DXGI_FORMAT format = hdr10 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+        if (FAILED(swapChain->ResizeBuffers(0, width, height, format, 0))) {
+            ++errors;
+            return false;
+        }
+        ComPtr<IDXGISwapChain3> chain3;
+        if (SUCCEEDED(swapChain.As(&chain3))) {
+            chain3->SetColorSpace1(hdr10 ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+        }
+        if (!hdr10) {
+            ComPtr<IDXGISwapChain4> chain4;
+            if (SUCCEEDED(swapChain.As(&chain4))) chain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
+        }
+        chainMetadata = {};
+        chainHdr10 = hdr10;
+        return true;
+    }
+
+    // The process's uniapi window (the one top-level window of class "uniapi.window").
+    static BOOL CALLBACK FindWindowOfProcess(HWND hwnd, LPARAM found) {
+        DWORD process = 0;
+        GetWindowThreadProcessId(hwnd, &process);
+        wchar_t name[32] = {};
+        if (process == GetCurrentProcessId() && GetClassNameW(hwnd, name, 32) && std::wcscmp(name, L"uniapi.window") == 0) {
+            *reinterpret_cast<HWND*>(found) = hwnd;
+            return FALSE;
+        }
+        return TRUE;
+    }
+
+    // Whether the window's screen is in HDR mode, asked at most once a second (it changes when the
+    // window moves to another screen, or HDR is switched on or off).
+    void checkScreen() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - screenChecked < std::chrono::seconds(1)) return;
+        screenChecked = now;
+        if (!window || !IsWindow(window)) {
+            window = nullptr;
+            EnumWindows(FindWindowOfProcess, reinterpret_cast<LPARAM>(&window));
+        }
+        const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        ComPtr<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
+        ComPtr<IDXGIAdapter1> adapter1;
+        for (UINT a = 0; factory->EnumAdapters1(a, &adapter1) != DXGI_ERROR_NOT_FOUND; ++a, adapter1.Reset()) {
+            ComPtr<IDXGIOutput> out;
+            for (UINT o = 0; adapter1->EnumOutputs(o, &out) != DXGI_ERROR_NOT_FOUND; ++o, out.Reset()) {
+                DXGI_OUTPUT_DESC desc{};
+                if (FAILED(out->GetDesc(&desc)) || desc.Monitor != monitor) continue;
+                ComPtr<IDXGIOutput6> out6;
+                DXGI_OUTPUT_DESC1 desc1{};
+                if (SUCCEEDED(out.As(&out6)) && SUCCEEDED(out6->GetDesc1(&desc1))) {
+                    screenHdr = desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                    screenPeak = desc1.MaxLuminance;
+                } else {
+                    screenHdr = false;
+                }
+                return;
+            }
+        }
+    }
+
+    bool drawHdr(const AVFrame* frame) {
+        checkScreen();
+        const int mode = hdrMode;
+        const bool hdr10 = mode == 1 || (mode == 0 && screenHdr);
+        if (!setChain(hdr10) || !makeTargets(false)) return false;
+        const float black[4] = {0, 0, 0, 1};  // (0 is black in PQ, too)
+        context->ClearRenderTargetView(target.Get(), black);
+        if (!hdr.draw(context.Get(), frame, target.Get(), rect, hdr10 ? HdrRenderer::Output::Hdr10 : HdrRenderer::Output::Sdr)) {
+            return false;
+        }
+        if (hdr10) {
+            const DXGI_HDR_METADATA_HDR10 metadata = HdrRenderer::Metadata(frame);
+            ComPtr<IDXGISwapChain4> chain4;
+            if (std::memcmp(&metadata, &chainMetadata, sizeof metadata) != 0 && SUCCEEDED(swapChain.As(&chain4))) {
+                chain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof metadata, const_cast<DXGI_HDR_METADATA_HDR10*>(&metadata));
+                chainMetadata = metadata;
+            }
+        }
+        lastOutput = hdr10 ? 2 : 3;
+        return true;
     }
 
     bool blit(const AVFrame* frame) {
@@ -350,7 +474,9 @@ struct NativeVideo::Impl {
     // `frame` as the screen shows it (the same video processor) at w × h: RGBA, rows top first.
     bool readBack(const AVFrame* frame, int w, int h, std::vector<uint8_t>& rgba) {
         std::lock_guard<std::recursive_mutex> lock(gpu);
-        if (!makeProcessor(frame->width, frame->height)) return false;
+        // An HDR picture as an SDR screen shows it (tone mapped): a PNG is SDR.
+        const bool hdrPicture = HdrRenderer::IsHdr(frame) && hdrReady();
+        if (!hdrPicture && !makeProcessor(frame->width, frame->height)) return false;
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = w;
         desc.Height = h;
@@ -363,10 +489,12 @@ struct NativeVideo::Impl {
         ComPtr<ID3D11Texture2D> texture;
         ComPtr<ID3D11Texture2D> staging;
         ComPtr<ID3D11VideoProcessorOutputView> view;
+        ComPtr<ID3D11RenderTargetView> renderTarget;
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC viewDesc{};
         viewDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
-        if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture)) ||
-            FAILED(videoDevice->CreateVideoProcessorOutputView(texture.Get(), enumerator.Get(), &viewDesc, &view))) {
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture))) return false;
+        if (hdrPicture ? FAILED(device->CreateRenderTargetView(texture.Get(), nullptr, &renderTarget))
+                       : FAILED(videoDevice->CreateVideoProcessorOutputView(texture.Get(), enumerator.Get(), &viewDesc, &view))) {
             return false;
         }
         desc.Usage = D3D11_USAGE_STAGING;
@@ -374,7 +502,10 @@ struct NativeVideo::Impl {
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         if (FAILED(device->CreateTexture2D(&desc, nullptr, &staging))) return false;
         const RECT whole{0, 0, w, h};
-        if (!process(frame, view.Get(), whole, whole)) return false;
+        if (hdrPicture ? !hdr.draw(context.Get(), frame, renderTarget.Get(), whole, HdrRenderer::Output::Sdr)
+                       : !process(frame, view.Get(), whole, whole)) {
+            return false;
+        }
         context->CopyResource(staging.Get(), texture.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
         if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
@@ -542,8 +673,14 @@ void NativeVideo::dropAll() {
     {
         std::lock_guard<std::recursive_mutex> lock(d.gpu);
         d.inputs.clear();  // the decoder's textures go with its session
+        d.hdr.release();
     }
     d.draw(nullptr);
+}
+
+void NativeVideo::setHdrMode(int mode) {
+    impl_->hdrMode = mode;
+    impl_->redraw();
 }
 
 bool NativeVideo::still(int width, int height, std::vector<uint8_t>& rgba) {
@@ -561,7 +698,9 @@ uniapi::json NativeVideo::stats() const {
         std::lock_guard<std::mutex> lock(d.picturesMutex);
         held = d.pictures.size();
     }
-    return {{"presented", d.presented.load()}, {"kept", d.kept.load()}, {"held", held}, {"errors", d.errors.load()}};
+    static const char* const outputs[] = {"none", "sdr", "hdr10", "tonemapped"};
+    return {{"presented", d.presented.load()}, {"kept", d.kept.load()}, {"held", held}, {"errors", d.errors.load()},
+            {"output", outputs[d.lastOutput.load() & 3]}, {"screenHdr", d.screenHdr}, {"screenPeak", d.screenPeak}};
 }
 
 }  // namespace kaa

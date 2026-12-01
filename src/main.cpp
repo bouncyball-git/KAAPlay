@@ -1,9 +1,11 @@
 // KAAPlay: a video player whose UI is a web page (uniapi) and whose decoding is FFmpeg's.
 //
-//   KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|...] [--video=native|web] [--mute]
+//   KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
 //           [--profile=<folder>] [--devtools] [--remote-debugging-port=N]
 //   --video  native (the default): pictures the GPU decoded are drawn under the page, natively
 //            (Windows); web: every picture is copied into the page and drawn with WebGL
+//   --hdr    HDR video drawn natively: auto (HDR10 to a screen in HDR mode, else tone mapped),
+//            on (always HDR10), off (always tone mapped to SDR)
 //   KAAPlay --selftest=<folder>          (development builds) runs the self-test, see web/selftest.js
 //
 // What the page calls (web/player.js):
@@ -109,6 +111,8 @@ int main() {
             playerOptions.hwdec = arg.substr(8);
         } else if (arg.rfind("--video=", 0) == 0) {
             playerOptions.video = arg.substr(8);
+        } else if (arg.rfind("--hdr=", 0) == 0) {
+            playerOptions.hdr = arg.substr(6);
         } else if (arg == "--devtools") {
             devTools = true;
         } else if (arg == "--mute") {

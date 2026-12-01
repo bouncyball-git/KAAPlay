@@ -36,6 +36,9 @@ struct PlayerOptions {
     // Where pictures are drawn: "native" (under the page, straight from the GPU decoder, where the
     // platform has it: Windows) or "web" (copied into the page, drawn with WebGL).
     std::string video = "native";
+    // HDR pictures drawn natively: "auto" (HDR10 to a screen in HDR mode, else tone mapped to
+    // SDR), "on" (always HDR10), "off" (always tone mapped). The page always tone maps.
+    std::string hdr = "auto";
 };
 
 // What to open, and where.

@@ -20,6 +20,7 @@ void NativeVideo::show(uint64_t) {}
 void NativeVideo::setRect(int, int, int, int) {}
 void NativeVideo::dropBefore(int) {}
 void NativeVideo::dropAll() {}
+void NativeVideo::setHdrMode(int) {}
 bool NativeVideo::still(int, int, std::vector<uint8_t>&) { return false; }
 uniapi::json NativeVideo::stats() const { return {{"presented", 0}}; }
 

@@ -1,5 +1,6 @@
 #include "player.hpp"
 
+#include "hdr.hpp"
 #include "tempo.hpp"
 
 extern "C" {
@@ -1190,7 +1191,10 @@ struct Player::Session {
                 {"matrix", matrix},
                 {"full", fullRange},
                 {"aspect", aspect},
-                {"hw", fromHardware}};
+                {"hw", fromHardware},
+                // HDR: the transfer ("pq", "hlg") and the peak in nits, for tone mapping
+                {"trc", HdrTransfer(frame) ? json(HdrTransfer(frame)) : json(nullptr)},
+                {"peak", HdrTransfer(frame) ? HdrPeak(frame) : 0.0f}};
     }
 
     void onPicture(AVFrame* frame, int frameSerial, const SeekPoint& point) {
@@ -1454,7 +1458,10 @@ struct Player::Session {
 Player::Player(uniapi::App& app, PlayerOptions options) : app_(app), options_(std::move(options)) {
     av_log_set_level(AV_LOG_ERROR);
     avformat_network_init();
-    if (options_.video == "native") native_ = std::make_unique<NativeVideo>(app_);
+    if (options_.video == "native") {
+        native_ = std::make_unique<NativeVideo>(app_);
+        native_->setHdrMode(options_.hdr == "on" ? 1 : options_.hdr == "off" ? 2 : 0);
+    }
     // onSlotFreed brings slots back as the page releases them; this catches anything it misses
     // (a page that connected after a slot was refused, say).
     refillTimer_ = app_.every(100ms, [this] {

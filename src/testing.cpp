@@ -97,6 +97,7 @@ struct VideoSpec {
     AVPixelFormat format;
     int width, height, frames;
     int fps = 25;
+    bool pq = false;  // tagged HDR: PQ, BT.2020 (the same code values, read as PQ)
 };
 
 struct AudioSpec {
@@ -154,9 +155,9 @@ public:
             c->time_base = {1, spec.fps};
             c->framerate = {spec.fps, 1};
             c->gop_size = 12;
-            c->color_primaries = AVCOL_PRI_BT709;
-            c->color_trc = AVCOL_TRC_BT709;
-            c->colorspace = AVCOL_SPC_BT709;
+            c->color_primaries = spec.pq ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709;
+            c->color_trc = spec.pq ? AVCOL_TRC_SMPTE2084 : AVCOL_TRC_BT709;
+            c->colorspace = spec.pq ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709;
             c->color_range = AVCOL_RANGE_MPEG;
             if (std::strcmp(spec.codec, "mpeg2video") == 0) {
                 c->max_b_frames = 2;  // pictures out of order: the decoder reorders them
@@ -423,6 +424,14 @@ json MakeClips(const std::string& folder) {
         clip.addVideo({"ffv1", AV_PIX_FMT_YUV444P, 641, 361, 50});
         clip.write();
         clips["odd"] = at("odd.mkv");
+    }
+    {
+        VideoSpec spec{"mpeg2video", AV_PIX_FMT_YUV420P, 1280, 720, 50};
+        spec.pq = true;
+        ClipWriter clip(at("pq.mkv"));
+        clip.addVideo(spec);
+        clip.write();
+        clips["pq"] = at("pq.mkv");
     }
     {
         ClipWriter clip(at("tone.flac"));

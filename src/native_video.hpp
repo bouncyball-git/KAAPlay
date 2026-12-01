@@ -60,7 +60,11 @@ public:
     // screen has it (the same video processor). False when none is shown.
     bool still(int width, int height, std::vector<uint8_t>& rgba);
 
-    // {presented, kept, held, errors}
+    // HDR pictures: 0 as the screen is (HDR10 to a screen in HDR mode, else tone mapped), 1 always
+    // HDR10 (Windows then maps it to an SDR screen itself), 2 always tone mapped.
+    void setHdrMode(int mode);
+
+    // {presented, kept, held, errors, output (none, sdr, hdr10, tonemapped), screenHdr, screenPeak}
     uniapi::json stats() const;
 
 private:

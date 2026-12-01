@@ -67,8 +67,8 @@ add_executable(kaaplay WIN32 src/main.cpp src/player.cpp src/slot_pool.cpp src/t
 # Pictures drawn natively under the page (uniapi's underlay): Direct3D 11 on Windows; elsewhere
 # not yet (the page draws them).
 if(WIN32)
-    target_sources(kaaplay PRIVATE src/native_video_windows.cpp)
-    target_link_libraries(kaaplay PRIVATE d3d11 dxgi)
+    target_sources(kaaplay PRIVATE src/native_video_windows.cpp src/native_hdr_windows.cpp)
+    target_link_libraries(kaaplay PRIVATE d3d11 dxgi d3dcompiler)
 else()
     target_sources(kaaplay PRIVATE src/native_video_none.cpp)
 endif()

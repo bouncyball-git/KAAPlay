@@ -29,6 +29,13 @@ Video player for KAA: FFmpeg decodes in C++, and a web page (WebView2, through
   (`meta.native`), and showing it sends a "present" event. Software-decoded pictures (and steps
   from the step cache) go the page's way below; `--video=web` sends every picture that way.
   Saved frames come from the same video processor as the screen.
+- **HDR (PQ and HLG).** Drawn natively by shaders of KAAPlay's own (`src/native_hdr_windows.cpp`):
+  to a screen in HDR mode (Windows' "Use HDR") as HDR10, a 10-bit PQ BT.2020 swap chain with the
+  picture's mastering metadata, PQ untouched, HLG through its OOTF (1000 nits); to an SDR screen
+  tone mapped: BT.2390's EETF on the brightness in PQ from the source's peak (MaxCLL, else the
+  mastering display's, else 1000 nits) down to SDR white (203 nits), BT.2020 to 709 with
+  out-of-gamut colours desaturated, BT.1886. The page's WebGL shader tone maps the same way, so
+  software-decoded HDR and stepped frames look alike. `--hdr=on|off` forces HDR10 or tone mapping.
 - **Zero-copy frames.** Decoded pictures go straight into uniapi stream slots (shared memory with
   the page). The page uploads them to textures and hands the slot back. A slot the page still
   holds stops the decoder, so how far C++ decodes ahead depends only on how many slots there are.
@@ -76,7 +83,7 @@ Linux and macOS: FFmpeg's development packages are found through pkg-config
 ## Using it
 
 ```
-KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--video=native|web] [--mute]
+KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
         [--profile=<folder>] [--devtools] [--remote-debugging-port=9222]
 ```
 
@@ -135,7 +142,9 @@ picture.
 
 `--video=web` draws every picture in the page (WebGL), as before the native output; `native` (the
 default) draws hardware-decoded pictures under the page where it can (Windows; elsewhere the page
-draws them). `--mute` plays nothing audible without touching the saved volume. `--profile=<folder>` gives the
+draws them). `--hdr` (native HDR video): `auto` gives a screen in HDR mode HDR10 and tone maps for
+an SDR one, `on` always HDR10 (Windows then maps it to an SDR screen itself, by clipping), `off`
+always tone mapped. `--mute` plays nothing audible without touching the saved volume. `--profile=<folder>` gives the
 web engine a profile of its own (settings, storage), so a second instance can run beside the first
 (and get its own `--remote-debugging-port`). `--devtools` enables F12; in
 the console, `kaaplay` holds the player's state and functions. `--remote-debugging-port` lets
@@ -180,6 +189,7 @@ src/tempo.cpp       speed without changing pitch (FFmpeg's atempo filter)
 src/export.cpp      the in–out range copied into a new file; PNG encoding
 src/folder.cpp      the clips beside the open one (previous, next), the media extensions
 src/slot_pool.cpp   hands uniapi stream slots (UI thread only) to the decoder threads
+src/native_hdr_windows.cpp  HDR pictures: HDR10 out, or tone mapped (BT.2390) to SDR
 src/native_video_windows.cpp  pictures under the page: D3D11 device shared with the decoder,
                     the video processor, the swap chain set as uniapi's underlay (native_video_none.cpp
                     elsewhere)
@@ -196,7 +206,9 @@ web/selftest.js     the self-test (development builds)
 
 ## Not done yet
 
-- HDR tone mapping (PQ and HLG play, but washed out), and rotation metadata.
+- HDR: the CPU renderer (the fallback without WebGL) doesn't tone map; HDR10+ and Dolby Vision's
+  dynamic metadata are ignored (HDR10's static metadata is used); HDR10 to an HDR screen is
+  written but tried here only forced onto an SDR screen. Rotation metadata.
 - ASS styling (positions, fonts, karaoke): text subtitles show as plain text.
 - More than two channels: everything is mixed down to stereo.
 - Cover art in audio files is not shown.

@@ -29,13 +29,65 @@ uniform bool uSemiPlanar;
 uniform float uScale;
 uniform vec3 uOffset;
 uniform mat3 uMatrix;
+uniform int uTransfer;   // 0 SDR, 1 PQ, 2 HLG: tone mapped to SDR
+uniform float uPeak;     // the source's peak, nits
 in vec2 vUv;
 out vec4 color;
+
+// HDR to SDR as C++'s native output does it (src/native_hdr_windows.cpp): BT.2390's EETF on the
+// brightness in PQ down to SDR white (203 nits), BT.2020 to 709, BT.1886.
+const float M1 = 2610.0 / 16384.0;
+const float M2 = 2523.0 / 4096.0 * 128.0;
+const float C1 = 3424.0 / 4096.0;
+const float C2 = 2413.0 / 4096.0 * 32.0;
+const float C3 = 2392.0 / 4096.0 * 32.0;
+const float WHITE = 203.0;
+const vec3 LUMA2020 = vec3(0.2627, 0.6780, 0.0593);
+vec3 pqToLinear(vec3 e) {
+    vec3 p = pow(clamp(e, 0.0, 1.0), vec3(1.0 / M2));
+    return pow(max(p - C1, 0.0) / (C2 - C3 * p), vec3(1.0 / M1));
+}
+float linearToPq(float y) {
+    float p = pow(clamp(y, 0.0, 1.0), M1);
+    return pow((C1 + C2 * p) / (1.0 + C3 * p), M2);
+}
+vec3 hlgToNits(vec3 e) {
+    const float a = 0.17883277, b = 0.28466892, c = 0.55991073;
+    vec3 s = mix((exp((e - c) / a) + b) / 12.0, e * e / 3.0, vec3(lessThanEqual(e, vec3(0.5))));
+    return uPeak * pow(max(dot(s, LUMA2020), 1e-6), 0.2) * s;
+}
+vec3 toSdr(vec3 e) {
+    vec3 nits = uTransfer == 2 ? hlgToNits(e) : pqToLinear(e) * 10000.0;
+    float l = dot(nits, LUMA2020);
+    float srcPq = linearToPq(uPeak / 10000.0);
+    float maxLum = linearToPq(WHITE / 10000.0) / srcPq;
+    if (l > 1e-4 && maxLum < 1.0) {
+        float e1 = min(linearToPq(l / 10000.0) / srcPq, 1.0);
+        float ks = 1.5 * maxLum - 0.5;
+        float e2 = e1;
+        if (e1 > ks) {
+            float t = (e1 - ks) / (1.0 - ks);
+            float t2 = t * t, t3 = t2 * t;
+            e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * ks + (t3 - 2.0 * t2 + t) * (1.0 - ks) + (-2.0 * t3 + 3.0 * t2) * maxLum;
+        }
+        nits *= pqToLinear(vec3(e2 * srcPq)).x * 10000.0 / l;
+    }
+    vec3 rel = nits / WHITE;
+    vec3 rgb = vec3(dot(vec3(1.6605, -0.5876, -0.0728), rel),
+                    dot(vec3(-0.1246, 1.1329, -0.0083), rel),
+                    dot(vec3(-0.0182, -0.1006, 1.1187), rel));
+    float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    float lo = min(rgb.r, min(rgb.g, rgb.b));
+    if (lo < 0.0 && y > 0.0) rgb = y + (rgb - y) * (y / (y - lo));
+    return pow(clamp(rgb, 0.0, 1.0), vec3(1.0 / 2.4));
+}
+
 void main() {
     float y = texture(uY, vUv).r;
     vec2 c = uSemiPlanar ? texture(uU, vUv).rg : vec2(texture(uU, vUv).r, texture(uV, vUv).r);
     vec3 yuv = vec3(y, c) * uScale - uOffset;
-    color = vec4(clamp(uMatrix * yuv, 0.0, 1.0), 1.0);
+    vec3 rgb = clamp(uMatrix * yuv, 0.0, 1.0);
+    color = vec4(uTransfer > 0 ? toSdr(rgb) : rgb, 1.0);
 }`;
 
 const OVERLAY = `#version 300 es
@@ -94,7 +146,7 @@ export class WebGLRenderer {
             for (const name of names) uniforms[name] = gl.getUniformLocation(program, name);
             return { program, uniforms };
         };
-        this.picture = link(PICTURE, ['uY', 'uU', 'uV', 'uSemiPlanar', 'uScale', 'uOffset', 'uMatrix']);
+        this.picture = link(PICTURE, ['uY', 'uU', 'uV', 'uSemiPlanar', 'uScale', 'uOffset', 'uMatrix', 'uTransfer', 'uPeak']);
         this.overlay = link(OVERLAY, ['uOverlay']);
         gl.useProgram(this.picture.program);
         gl.uniform1i(this.picture.uniforms.uY, 0);
@@ -161,12 +213,14 @@ export class WebGLRenderer {
             this.layoutKey = layoutKey;
         }
         gl.useProgram(this.picture.program);
-        const colorKey = `${meta.matrix}:${meta.full}:${meta.depth}:${meta.scale}`;
+        const colorKey = `${meta.matrix}:${meta.full}:${meta.depth}:${meta.scale}:${meta.trc}:${meta.peak}`;
         if (colorKey !== this.colorKey) {
             const { matrix, offset } = yuvToRgb(meta.matrix, meta.full, meta.depth);
             gl.uniformMatrix3fv(this.picture.uniforms.uMatrix, false, matrix);
             gl.uniform3fv(this.picture.uniforms.uOffset, offset);
             gl.uniform1f(this.picture.uniforms.uScale, meta.scale);
+            gl.uniform1i(this.picture.uniforms.uTransfer, meta.trc === 'pq' ? 1 : meta.trc === 'hlg' ? 2 : 0);
+            gl.uniform1f(this.picture.uniforms.uPeak, meta.peak || 1000);
             this.colorKey = colorKey;
         }
         let offset = bytes.byteOffset;
