@@ -1184,7 +1184,8 @@ function showAbout(on) {
         $('about-version').textContent = `Version ${c.version || '?'}${c.build ? ` · ${c.build} build` : ''}`;
         const engine = c.webEngine || {};
         const rows = [
-            ['Video', c.native ? `drawn natively: ${c.native}` : 'drawn by the page (WebGL)'],
+            ['Video', c.native ? `drawn natively: ${c.native}` : 'drawn by the page'],
+            ['Page', host.kind === 'webgl' ? 'WebGL2 (subtitles, pictures decoded in software)' : 'the CPU (no WebGL2)'],
             ['Decoding', `FFmpeg ${c.ffmpeg || '?'} (LGPL)${c.hwdec ? `, hardware: ${c.hwdec}` : ''}`],
             ['Interface', `uniapi · ${engine.name || 'web engine'} ${engine.version || ''}`.trim()],
         ];

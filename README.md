@@ -122,7 +122,7 @@ button, the playback speed, its value above a slim wheel as in MLVRaw Lab (¼× 
 keeps its pitch): drag the wheel (Ctrl: finer; it snaps to 1×), or scroll it (whole speeds
 above 1×, quarters below; Ctrl: quarters and tenths); double-click it or click the value for 1×.
 On the right, before the settings, the volume between its level meters: the left channel above
-it, the right below. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys, and ABOUT below it the about box (the version, the dedication to KAA, the video output, FFmpeg's and the web engine's versions; over the player, nothing dimmed; Esc or a click outside closes it):
+it, the right below. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys, and ABOUT below it the about box (the version, the dedication to KAA, the video output, the page's drawing (WebGL2), FFmpeg's and the web engine's versions, the copyright; over the player, nothing dimmed; Esc or a click outside closes it):
 
 | Key | |
 |---|---|

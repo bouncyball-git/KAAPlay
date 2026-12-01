@@ -362,7 +362,7 @@ export async function runSelfTest(k, config) {
         const box = about.getBoundingClientRect();
         // Nothing over the page but the box: the point beside it is the page's own.
         const beside = document.elementFromPoint(Math.max(2, box.left - 40), box.top + box.height / 2);
-        check(shown && /Version \d/.test(aboutText) && /FFmpeg \S+/.test(aboutText) && aboutText.includes('© 2026 Bouncyball') && aboutText.includes('Dedicated to KAA'),
+        check(shown && /Version \d/.test(aboutText) && /FFmpeg \S+/.test(aboutText) && aboutText.includes('© 2026 Bouncyball') && aboutText.includes('Dedicated to KAA') && aboutText.includes('WebGL2'),
               'About shows the version, FFmpeg\'s, the copyright', { shown, aboutText });
         check(!about.contains(beside) && getComputedStyle(document.body).filter === 'none' && !document.querySelector('.backdrop'),
               'nothing dimmed around it', { beside: beside && (beside.id || beside.tagName) });

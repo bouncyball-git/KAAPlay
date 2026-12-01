@@ -436,7 +436,7 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 #about dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0 10px; text-align: left; }
 #about dt { color: var(--muted); white-space: nowrap; }
 #about dd { margin: 0; overflow-wrap: anywhere; }
-#about .credits, #about .copyright { font-size: 12px; }
+#about .copyright { font-size: 12px; }
 #about-close { position: absolute; top: 8px; right: 8px; }
 #about-close:focus:not(:focus-visible) { outline: none; }
 
