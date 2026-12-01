@@ -188,16 +188,17 @@ body.fullscreen #fullscreen .i-exit { display: block; }
 
 /* --- Volume --- */
 
-/* On the right, before the settings: the mute button, then the level meters above the slider. */
+/* On the right, before the settings: the mute button, then the slider between its level meters,
+   rows of dots: the left channel above it, the right below. */
 .volume { display: flex; align-items: center; margin-right: 6px; }
 .volume .level {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     width: 92px;
     margin: 0 4px 0 2px;
 }
-#meters { display: block; width: 92px; height: 7px; }
+.meter { display: block; width: 92px; height: 3px; }
 #volume {
     width: 92px;
     height: 4px;
@@ -210,8 +211,8 @@ body.fullscreen #fullscreen .i-exit { display: block; }
 }
 #volume::-webkit-slider-thumb {
     -webkit-appearance: none;
-    width: 12px;
-    height: 12px;
+    width: 9px;
+    height: 9px;
     border-radius: 50%;
     background: var(--text);
 }
@@ -394,22 +395,28 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 
 
 
+/* The in-out range as MLVRaw Lab shows it: a see-through box a little taller than the bar, in the
+   accent colour (blue here, MLVRaw Lab's orange there). A point set alone is a mark. */
 #seek .loop {
     position: absolute;
-    top: 0;
-    bottom: 0;
+    top: 5px;
+    height: 8px;
     left: calc(var(--in, 0) * 100%);
     width: calc((var(--out, 0) - var(--in, 0)) * 100%);
-    background: rgba(255, 214, 10, 0.45);
+    border-radius: 3px;
+    background: rgba(76, 141, 255, 0.28);
+    border: 1px solid rgba(76, 141, 255, 0.55);
+    pointer-events: none;
 }
 #seek .loop[hidden] { display: none; }
 #seek .mark {
     position: absolute;
-    top: 2px;
+    top: 3px;
     width: 2px;
-    height: 14px;
+    height: 12px;
     margin-left: -1px;
-    background: #ffd60a;
+    border-radius: 1px;
+    background: var(--accent);
 }
 #seek .mark.in { left: calc(var(--in, 0) * 100%); }
 #seek .mark.out { left: calc(var(--out, 0) * 100%); }
@@ -463,8 +470,8 @@ button.icon svg .line {
     stroke-linejoin: round;
 }
 button.icon svg .line.thin { stroke-width: 2; }
-#mark-in.set, #mark-out.set { color: #ffd60a; }   /* the marks' colour on the seek bar */
-#clear-range { color: #ffd60a; }
+#mark-in.set, #mark-out.set { color: var(--accent); }   /* the range's colour on the seek bar */
+#clear-range { color: var(--accent); }
 #clear-range[hidden] { display: none; }
 button.icon.toggle[aria-pressed="true"] { color: var(--accent); background: rgba(76, 141, 255, 0.18); }
 #repeat { margin-left: 8px; }

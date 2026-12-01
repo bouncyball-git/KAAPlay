@@ -59,7 +59,8 @@
 <footer id="controls">
     <div id="menu" class="panel" role="menu" hidden></div>
     <div id="seek" role="slider" tabindex="-1" aria-label="Position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-        <div class="track"><div class="loop" hidden></div><div class="fill"></div></div>
+        <div class="track"><div class="fill"></div></div>
+        <div class="loop" hidden></div>
         <div class="mark in" hidden title="In point"></div>
         <div class="mark out" hidden title="Out point"></div>
         <div class="thumb"></div>
@@ -107,8 +108,9 @@
                 <svg class="i-muted" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="cross" d="M16.5 9.5l5 5m0-5l-5 5"/></svg>
             </button>
             <div class="level">
-                <canvas id="meters" title="Level (left, right)" aria-hidden="true"></canvas>
+                <canvas id="meter-left" class="meter" title="Level, left" aria-hidden="true"></canvas>
                 <input type="range" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Volume" title="Volume (↑ ↓)">
+                <canvas id="meter-right" class="meter" title="Level, right" aria-hidden="true"></canvas>
             </div>
         </div>
         <button type="button" id="menu-button" class="icon" title="Settings" aria-label="Settings" aria-haspopup="menu" aria-expanded="false">

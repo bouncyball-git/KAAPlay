@@ -680,9 +680,10 @@ function updateLoopMarks() {
     const fraction = (t) => (end > 0 ? Math.min(1, Math.max(0, t / end)) : 0);
     if (a !== null) seekBar.style.setProperty('--in', fraction(a).toFixed(5));
     if (b !== null) seekBar.style.setProperty('--out', fraction(b).toFixed(5));
-    seekBar.querySelector('.mark.in').hidden = a === null;
-    seekBar.querySelector('.mark.out').hidden = b === null;
-    seekBar.querySelector('.loop').hidden = a === null || b === null;
+    const both = a !== null && b !== null;  // the box shows them both; a point alone is a mark
+    seekBar.querySelector('.mark.in').hidden = a === null || both;
+    seekBar.querySelector('.mark.out').hidden = b === null || both;
+    seekBar.querySelector('.loop').hidden = !both;
     updateRangeButtons();
 }
 
@@ -909,38 +910,42 @@ function toast(text, isError = false, ms = 0) {
 // Two horizontal level bars above the volume slider, left over right: dBFS from -60 to 0
 // (green, yellow from -12, red from -3), with a peak mark that falls back slowly.
 const meterPeaks = [0, 0];
+// Each channel a row of dots, lit as far as its level reaches (green, yellow from -12 dB, red from
+// -3 dB), its peak held a moment as one white dot: the left channel above the slider, the right
+// below.
+const METER_ZONES = [[48 / 60, '#4cd97b'], [57 / 60, '#ffd60a'], [1, '#ff5a5a']];
 function drawMeters() {
-    const canvas = $('meters');
-    const scale = window.devicePixelRatio || 1;
-    const width = Math.round(canvas.clientWidth * scale);
-    const height = Math.round(canvas.clientHeight * scale);
-    if (!width || !height) return;
-    if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-    }
-    const context = canvas.getContext('2d');
-    context.clearRect(0, 0, width, height);
-    const gap = Math.max(1, Math.round(scale));
-    const bar = Math.floor((height - gap) / 2);
     const levels = hasAudio() && !state.paused ? audio.levels() : [0, 0];
-    levels.forEach((level, channel) => {
+    ['meter-left', 'meter-right'].forEach((id, channel) => {
+        const canvas = $(id);
+        const scale = window.devicePixelRatio || 1;
+        const width = Math.round(canvas.clientWidth * scale);
+        const height = Math.round(canvas.clientHeight * scale);
+        if (!width || !height) return;
+        if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+        }
+        const level = levels[channel] || 0;
         const db = level > 0 ? 20 * Math.log10(level) : -60;
         const fill = Math.max(0, Math.min(1, (db + 60) / 60));
         meterPeaks[channel] = Math.max(fill, meterPeaks[channel] - 0.01);
-        const y = channel * (bar + gap);
-        context.fillStyle = 'rgba(255,255,255,0.18)';
-        context.fillRect(0, y, width, bar);
-        // The bar in its zones' colours, as far as the level reaches.
-        const zones = [[0, 48 / 60, '#4cd97b'], [48 / 60, 57 / 60, '#ffd60a'], [57 / 60, 1, '#ff5a5a']];
-        for (const [from, to, colour] of zones) {
-            if (fill <= from) break;
+        const context = canvas.getContext('2d');
+        context.clearRect(0, 0, width, height);
+        const radius = height / 2;
+        const pitch = height + Math.max(1, Math.round(2 * scale));  // a dot, then a gap
+        const count = Math.max(1, Math.floor((width + pitch - height) / pitch));
+        const start = (width - ((count - 1) * pitch + height)) / 2 + radius;
+        const peakDot = meterPeaks[channel] > 0.001 ? Math.min(count - 1, Math.floor(meterPeaks[channel] * count - 1e-9)) : -1;
+        for (let i = 0; i < count; i++) {
+            const at = (i + 0.5) / count;  // the dot's place on the 0..1 scale
+            let colour = 'rgba(255,255,255,0.18)';
+            if (i === peakDot) colour = '#fff';
+            else if (at <= fill) colour = METER_ZONES.find(([to]) => at <= to)[1];
             context.fillStyle = colour;
-            context.fillRect(Math.round(from * width), y, Math.round((Math.min(fill, to) - from) * width), bar);
-        }
-        if (meterPeaks[channel] > 0.001) {
-            context.fillStyle = '#fff';
-            context.fillRect(Math.min(width - gap, Math.round(meterPeaks[channel] * width)), y, gap, bar);
+            context.beginPath();
+            context.arc(start + i * pitch, radius, radius, 0, Math.PI * 2);
+            context.fill();
         }
     });
 }

@@ -90,12 +90,13 @@ KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--video=native|we
 Files can also be dropped on the window or opened with **O**. The window remembers where it was.
 The transport is |< [ < ▶ > ] >|, as in MLVRaw Lab: previous clip in the folder, set the in point,
 one frame back, play, one frame on, set the out point, next clip (Alt+click on [ or ] clears that
-point; a point set lights its button). After the speed: Repeat (pressed while on) and, while a
+point; a point set lights its button blue; on the seek bar the range is a see-through blue box, as
+MLVRaw Lab shows it in its orange, and a point set alone a blue mark). After the speed: Repeat (pressed while on) and, while a
 range is set, Clear. After the time, the playback speed: its value above a wheel, as in MLVRaw Lab (¼× to
 4×, the sound keeps its pitch): drag the wheel (Ctrl: finer; it snaps to 1×), or scroll it (whole
 speeds above 1×, quarters below; Ctrl: quarters and tenths); double-click it or click the value
-for 1×. On the right, before the settings, the volume with the level meters (left over right)
-above its slider. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys:
+for 1×. On the right, before the settings, the volume slider between its level meters, rows of
+dots: the left channel above it, the right below. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys:
 
 | Key | |
 |---|---|
@@ -126,7 +127,8 @@ picture.
   mov_text) come as events ahead of their time and show as text over the picture; ASS styling is
   dropped. A track marked default or forced is chosen at the start. An exact seek first reads
   the subtitles of the 10 s before its target, so one that began earlier still shows.
-- **The level meters** above the volume slider show the file's level (before the volume, so they
+- **The level meters** (dots: green, yellow from −12 dB, red from −3 dB, the peak held as a white
+  dot) on both sides of the volume slider show the file's level (before the volume, so they
   move when muted too).
 - **Hidden or minimised**: no pictures are converted or sent, and only reference pictures are
   decoded, kept level with the sound by the page's clock; the sound goes on.

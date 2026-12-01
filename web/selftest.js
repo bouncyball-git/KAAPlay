@@ -419,7 +419,8 @@ export async function runSelfTest(k, config) {
         const $ = (id) => document.getElementById(id);
         const marks = () => ({ in: state.loop.in, out: state.loop.out, inLit: $('mark-in').classList.contains('set'),
                                outLit: $('mark-out').classList.contains('set'), clearShown: !$('clear-range').hidden,
-                               barIn: !$('seek').querySelector('.mark.in').hidden, barOut: !$('seek').querySelector('.mark.out').hidden });
+                               barIn: !$('seek').querySelector('.mark.in').hidden, barOut: !$('seek').querySelector('.mark.out').hidden,
+                               box: !$('seek').querySelector('.loop').hidden });
         await pause();
         await seekExact(1);
         $('mark-in').click();
@@ -427,11 +428,13 @@ export async function runSelfTest(k, config) {
         $('mark-out').click();
         const set = marks();
         check(Math.abs(set.in - 1) < 0.001 && Math.abs(set.out - 2) < 0.001 && set.inLit && set.outLit && set.clearShown &&
-              set.barIn && set.barOut, 'both points set, lit, marked on the bar, clear shown', set);
+              set.box && !set.barIn && !set.barOut, 'both points set, lit, the range a box on the bar, clear shown', set);
+        const range = getComputedStyle($('seek').querySelector('.loop'));
+        check(range.backgroundColor === 'rgba(76, 141, 255, 0.28)', 'the range is blue (the accent), as MLVRaw Lab shows its own', range.backgroundColor);
         $('mark-in').dispatchEvent(new MouseEvent('click', { altKey: true, bubbles: true }));
         const altCleared = marks();
-        check(altCleared.in === null && !altCleared.inLit && altCleared.out !== null && altCleared.clearShown,
-              'Alt+click clears the in point only', altCleared);
+        check(altCleared.in === null && !altCleared.inLit && altCleared.out !== null && altCleared.clearShown &&
+              !altCleared.box && altCleared.barOut, 'Alt+click clears the in point only (the out point a mark)', altCleared);
         $('clear-range').click();
         const cleared = marks();
         check(cleared.in === null && cleared.out === null && !cleared.clearShown && !cleared.barOut, 'clear takes both away', cleared);
@@ -696,16 +699,18 @@ export async function runSelfTest(k, config) {
         return { sync, refresh };
     });
 
-    await step('controls: volume on the right, meters above it', async () => {
+    await step('controls: volume on the right, the left meter above it, the right below', async () => {
         const box = (id) => document.getElementById(id).getBoundingClientRect();
-        const meters = box('meters');
+        const left = box('meter-left');
+        const right = box('meter-right');
         const slider = box('volume');
         const menu = box('menu-button');
         const time = box('time');
-        const layout = { meters: [meters.x, meters.y, meters.width, meters.height], slider: [slider.x, slider.y, slider.width],
-                         menu: menu.x, time: time.right };
-        check(meters.width > meters.height * 4, 'the meters lie flat', layout);
-        check(meters.bottom <= slider.top + 1 && Math.abs(meters.left - slider.left) < 2, 'the meters sit above the slider', layout);
+        const layout = { left: [left.x, left.y, left.width, left.height], right: [right.x, right.y, right.width, right.height],
+                         slider: [slider.x, slider.y, slider.width], menu: menu.x, time: time.right };
+        check(left.width > left.height * 10 && right.width > right.height * 10, 'the meters are rows of dots', layout);
+        check(left.bottom <= slider.top + 1 && Math.abs(left.left - slider.left) < 2, 'the left meter sits above the slider', layout);
+        check(right.top >= slider.bottom - 1 && Math.abs(right.left - slider.left) < 2, 'the right meter sits below it', layout);
         check(slider.right < menu.left && slider.left > time.right, 'between the time and the settings button', layout);
         const order = [...document.querySelectorAll('#controls .row > button, #controls .row > .volume')].map((e) => e.id || e.className);
         check(order.slice(0, 7).join() === 'previous-clip,mark-in,frame-back,play,frame-forward,mark-out,next-clip',
