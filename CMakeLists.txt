@@ -125,7 +125,10 @@ if(KAAPLAY_EMBED_WEB)
 else()
     target_compile_definitions(kaaplay PRIVATE KAAPLAY_WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web")
 endif()
-uniapi_icon(kaaplay NAME "KAAPlay" DESCRIPTION "KAAPlay video player" VERSION ${PROJECT_VERSION})
+# The icon (assets/kaaplay.svg; on Windows its .ico, 16 to 256 px): the .exe's, the taskbar's and
+# the window's; macOS's bundle and the Linux menu's from the SVG (uniapi_install).
+uniapi_icon(kaaplay "${CMAKE_CURRENT_SOURCE_DIR}/assets/kaaplay.ico"
+            NAME "KAAPlay" DESCRIPTION "KAAPlay video player" VERSION ${PROJECT_VERSION})
 
 if(WIN32 AND KAAPLAY_FFMPEG_DLLS)
     # FFmpeg's DLLs next to the program, so it runs from the build folder.
@@ -134,4 +137,4 @@ if(WIN32 AND KAAPLAY_FFMPEG_DLLS)
         VERBATIM)
     install(FILES ${KAAPLAY_FFMPEG_DLLS} DESTINATION bin)
 endif()
-uniapi_install(kaaplay)
+uniapi_install(kaaplay NAME "KAAPlay" ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/kaaplay.svg")

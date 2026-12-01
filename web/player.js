@@ -837,7 +837,9 @@ const volumeOff = (db) => db <= volumeLimits.min + 0.01;
 const volumeText = (db) => (volumeOff(db) ? 'Volume off' : `Volume ${db > 0 ? '+' : ''}${db.toFixed(1)} dB`);
 
 function setVolume(db, muted = state.muted) {
-    state.volume = Math.min(volumeLimits.max, Math.max(volumeLimits.min, Number.isFinite(db) ? db : 0));
+    // In 0.5 dB steps (0 and the marks' levels exact), within the slider's ends.
+    const stepped = Math.round((Number.isFinite(db) ? db : 0) * 2) / 2;
+    state.volume = Math.min(volumeLimits.max, Math.max(volumeLimits.min, stepped));
     state.muted = muted;
     const off = volumeOff(state.volume);
     audio.setVolume(off ? 0 : 10 ** (state.volume / 20), state.muted);
@@ -1208,6 +1210,15 @@ $('welcome-open').addEventListener('click', () => openFile());
 $('fullscreen').addEventListener('click', () => toggleFullscreen());
 $('mute').addEventListener('click', () => setVolume(volumeOff(state.volume) ? 0 : state.volume, !state.muted));
 $('volume').addEventListener('input', (event) => setVolume(Number(event.target.value), false));
+// A double-click on the knob puts it back to 0 dB (on the track, clicks move it as usual).
+$('volume').addEventListener('dblclick', (event) => {
+    const slider = event.currentTarget;
+    const fraction = (Number(slider.value) - Number(slider.min)) / (Number(slider.max) - Number(slider.min));
+    const knob = 4.5 + fraction * (slider.clientWidth - 9);  // its centre (player.css: 9 px knob)
+    if (Math.abs(event.offsetX - knob) > 7) return;
+    setVolume(0, false);
+    toast(volumeText(0));
+});
 $('info').addEventListener('click', () => toggleStats());
 $('keys').addEventListener('click', () => toggleKeys(false));
 

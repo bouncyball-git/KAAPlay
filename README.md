@@ -156,7 +156,7 @@ picture.
 - **The volume and its meters** share one scale: 30 dots, 1.5 dB each from −36 dB, 0 dB after the
   24th (under the last six). The volume is in dB on it: its knob at 0 dB (the default) sits right
   under the meters' 0 dB, where a small mark is; to the left down to off, to the right up to about
-  +9 dB of gain (↑ ↓ and the wheel: 1.5 dB steps). The meters show the level after the volume (and
+  +9 dB of gain (↑ ↓ and the wheel: 1.5 dB steps; a double-click on the knob: back to 0 dB). The meters show the level after the volume (and
   before the mute, so they move when muted too): green up to −9 dB, then two dots each yellow
   (−9 to −6), amber (−6 to −3) and orange (−3 to 0); over 0 dB, five hot dots as far as the level
   reaches, and the last, the clip dot, lit by any sample over full scale and held 1.5 s. The peak
@@ -216,6 +216,8 @@ pixels within 1 of FFmpeg's on 99 % of the picture (GPU), mean difference 0.03; 
 ## Layout
 
 ```
+assets/kaaplay.svg  the icon (the snake from SVG Repo's "snake-tongue", white on the player's blue);
+                    kaaplay.ico is it at 16 to 256 px (rendered from the SVG, for Windows)
 src/main.cpp        the app: window, what the page can call, command line, saving and exporting
 src/player.cpp      Player and its Session: demux, decode, hardware, conversion, seeking, subtitles,
                     the step cache, speed, hidden playback

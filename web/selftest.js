@@ -794,6 +794,17 @@ export async function runSelfTest(k, config) {
         const mark = document.querySelector('.fader .zero').getBoundingClientRect();
         check(Math.abs(knob - zeroDb) < 1 && Math.abs(mark.left + mark.width / 2 - zeroDb) < 1,
               'the knob at 0 dB and the 0 dB mark sit under the 0 dB of the meters', { knob, zeroDb, mark: mark.left });
+        // A double-click on the knob puts it back to 0 dB; one on the track elsewhere doesn't.
+        input.value = '-12';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        const at = (db) => 4.5 + ((db - Number(input.min)) / (Number(input.max) - Number(input.min))) * (input.clientWidth - 9);
+        input.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: slider.left + at(-12), clientY: slider.top + 2 }));
+        const reset = state.volume;
+        input.value = '-12';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: slider.left + at(-30), clientY: slider.top + 2 }));
+        const notReset = state.volume;
+        check(reset === 0 && notReset === -12, 'a double-click on the knob resets the volume to 0 dB', { reset, notReset });
         k.setVolume(saved.volume, saved.muted);
         return { shown, layout, order, knob: round(knob, 1), zeroDb: round(zeroDb, 1), max: round(Number(input.max), 2) };
     });
