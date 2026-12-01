@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds KAAPlay on macOS or Linux. Actions run in order; with none, it builds.
 #
-#   ./build.sh [clean] [build] [test] [run] [--debug] [--gtk=auto|4|3] [-- <arguments for KAAPlay>]
+#   ./build.sh [clean] [build] [test] [run] [--clean] [--debug] [--gtk=auto|4|3] [-- <arguments for KAAPlay>]
 #
 #   clean   deletes this build's folder
 #   build   configures (first time: downloads uniapi, nlohmann/json) and builds
@@ -14,6 +14,8 @@
 #           switches (--selftest, --remote-debugging-port), and web/ embedded without its
 #           "// #if TESTS" regions.
 #   --debug the debug build, in build/debug: compiled without optimisation, with the self-test.
+#   --clean (or -clean) deletes this build's folder first, then does the actions (build when none
+#           is given): ./build.sh --clean is a clean build.
 #   --gtk   Linux: the GTK uniapi builds on (auto: 4 when its development files are there, else 3).
 #
 # Needs CMake 3.20+, a C++17 compiler, pkg-config and FFmpeg's development files (Ninja is used
@@ -28,6 +30,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
 debug=0
+clean_first=0
 gtk=auto
 actions=()
 run_args=()
@@ -35,13 +38,15 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --) shift; run_args=("$@"); break ;;
         --debug) debug=1 ;;
+        --clean|-clean) clean_first=1 ;;
         --gtk=*) gtk="${1#*=}" ;;
         clean|build|test|run) actions+=("$1") ;;
-        *) echo "unknown argument: $1 (clean, build, test, run, --debug, --gtk=; KAAPlay's own after --)" >&2; exit 2 ;;
+        *) echo "unknown argument: $1 (clean, build, test, run, --clean, --debug, --gtk=; KAAPlay's own after --)" >&2; exit 2 ;;
     esac
     shift
 done
 [ ${#actions[@]} -eq 0 ] && actions=(build)
+[ $clean_first -eq 1 ] && actions=(clean "${actions[@]}")
 config=Release
 [ $debug -eq 1 ] && config=Debug
 build_dir="$root/build/$(echo "$config" | tr '[:upper:]' '[:lower:]')"
@@ -55,7 +60,9 @@ command -v ninja >/dev/null 2>&1 && generator=(-G Ninja)
 step() { echo "==> $*"; }
 
 do_build() {
-    if [ ! -f "$build_dir/CMakeCache.txt" ]; then
+    # Configures until it has written the build files: a configure that failed leaves its cache
+    # behind, without them.
+    if [ ! -f "$build_dir/build.ninja" ] && [ ! -f "$build_dir/Makefile" ]; then
         local tests=OFF extra=()
         [ $debug -eq 1 ] && tests=ON
         [ "$(uname)" = Linux ] && extra=(-DUNIAPI_GTK="$gtk")

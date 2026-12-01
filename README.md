@@ -88,6 +88,7 @@ DLLs are copied next to `KAAPlay.exe`.
 ./build.sh                        # the release, into build/release
 ./build.sh run -- ~/Videos/clip.mkv
 ./build.sh --debug test           # the debug build, then the self-test
+./build.sh --clean                # deletes build/release first: a clean build
 ./build.sh --gtk=3                # Linux: on GTK 3 (auto: GTK 4 when installed)
 ```
 
