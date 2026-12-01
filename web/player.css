@@ -347,7 +347,6 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
     text-transform: uppercase;
     color: var(--muted);
 }
-#menu .chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 12px 6px; }
 #menu button {
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -356,7 +355,6 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
     font: 13px var(--font);
     cursor: pointer;
 }
-#menu .chips button { padding: 3px 8px; }
 #menu .item {
     display: block;
     width: calc(100% - 16px);
@@ -387,18 +385,8 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 #keys dt { white-space: nowrap; }
 #keys dd { margin: 0; color: var(--muted); }
 
-/* --- Badges, meters, in and out points --- */
+/* --- In and out points on the seek bar --- */
 
-#badges { display: flex; gap: 6px; margin-left: 10px; }
-.badge {
-    padding: 1px 7px;
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--text);
-}
-.badge[hidden] { display: none; }
 
 
 #seek .loop {
@@ -459,3 +447,19 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
     cursor: pointer;
 }
 #menu h3 button.heading:hover { color: var(--text); background: none; text-decoration: underline; }
+
+/* --- In and out, repeat, clear (MLVRaw Lab's icons: strokes, not fills) --- */
+
+button.icon svg .line {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+button.icon svg .line.thin { stroke-width: 2; }
+#mark-in.set, #mark-out.set { color: #ffd60a; }   /* the marks' colour on the seek bar */
+#clear-range { color: #ffd60a; }
+#clear-range[hidden] { display: none; }
+button.icon.toggle[aria-pressed="true"] { color: var(--accent); background: rgba(76, 141, 255, 0.18); }
+#repeat { margin-left: 8px; }

@@ -305,7 +305,8 @@ export async function runSelfTest(k, config) {
         menu.click();
         await sleep(50);
         const menuText = document.getElementById('menu').textContent;
-        check(!/Speed|0\.25×|Keys/.test(menuText), 'the menu has no speed or "Keys" item', { menuText });
+        check(!/Speed|0\.25×|Keys|In and out|Repeat|Set in|Set out/.test(menuText),
+              'the menu has no speed, in and out, repeat or "Keys" item', { menuText });
         document.getElementById('menu-help').click();
         await sleep(50);
         const keysShown = !document.getElementById('keys').hidden;
@@ -331,6 +332,11 @@ export async function runSelfTest(k, config) {
         } finally {
             await k.setSpeed(1);  // (whatever happened: the next steps play at 1×)
         }
+        // Back at 1×: every picture again at once (being behind at 4× mustn't carry over).
+        await sleep(400);
+        const back = await measureSync(1000);
+        result.backTo1 = back;
+        check(back.fps > 22 && Math.abs(back.clockRate - 1) < 0.05 && Math.abs(back.avgMs) < 10, 'back at 1×, full rate', back);
         return result;
     });
 
@@ -370,6 +376,34 @@ export async function runSelfTest(k, config) {
         }
         check(shown[1.5] === 'First line' && shown[2.5] === '' && shown[3.5] === 'Second\nline', 'the right text at each time', shown);
         return shown;
+    });
+
+    await step('[ ] buttons, clear, repeat (as MLVRaw Lab\'s)', async () => {
+        const $ = (id) => document.getElementById(id);
+        const marks = () => ({ in: state.loop.in, out: state.loop.out, inLit: $('mark-in').classList.contains('set'),
+                               outLit: $('mark-out').classList.contains('set'), clearShown: !$('clear-range').hidden,
+                               barIn: !$('seek').querySelector('.mark.in').hidden, barOut: !$('seek').querySelector('.mark.out').hidden });
+        await pause();
+        await seekExact(1);
+        $('mark-in').click();
+        await seekExact(2);
+        $('mark-out').click();
+        const set = marks();
+        check(Math.abs(set.in - 1) < 0.001 && Math.abs(set.out - 2) < 0.001 && set.inLit && set.outLit && set.clearShown &&
+              set.barIn && set.barOut, 'both points set, lit, marked on the bar, clear shown', set);
+        $('mark-in').dispatchEvent(new MouseEvent('click', { altKey: true, bubbles: true }));
+        const altCleared = marks();
+        check(altCleared.in === null && !altCleared.inLit && altCleared.out !== null && altCleared.clearShown,
+              'Alt+click clears the in point only', altCleared);
+        $('clear-range').click();
+        const cleared = marks();
+        check(cleared.in === null && cleared.out === null && !cleared.clearShown && !cleared.barOut, 'clear takes both away', cleared);
+        $('repeat').click();
+        const on = { repeat: state.repeat, pressed: $('repeat').getAttribute('aria-pressed') };
+        $('repeat').click();
+        const off = { repeat: state.repeat, pressed: $('repeat').getAttribute('aria-pressed') };
+        check(on.repeat && on.pressed === 'true' && !off.repeat && off.pressed === 'false', 'repeat toggles', { on, off });
+        return { set, altCleared, cleared, on, off };
     });
 
     await step('in and out points loop', async () => {
@@ -543,7 +577,8 @@ export async function runSelfTest(k, config) {
         check(meters.bottom <= slider.top + 1 && Math.abs(meters.left - slider.left) < 2, 'the meters sit above the slider', layout);
         check(slider.right < menu.left && slider.left > time.right, 'between the time and the settings button', layout);
         const order = [...document.querySelectorAll('#controls .row > button, #controls .row > .volume')].map((e) => e.id || e.className);
-        check(order.slice(0, 5).join() === 'previous-clip,frame-back,play,frame-forward,next-clip', 'the transport |< < play > >|', order);
+        check(order.slice(0, 7).join() === 'previous-clip,mark-in,frame-back,play,frame-forward,mark-out,next-clip',
+              'the transport |< [ < play > ] >|', order);
         return { layout, order };
     });
 

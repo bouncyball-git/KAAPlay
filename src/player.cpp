@@ -507,10 +507,12 @@ struct Player::Session {
 
     bool cancelled(int frameSerial) const { return abort || serial != frameSerial; }
 
-    // A new serial: the page's clock is unknown again until it reports for that serial.
+    // A new serial: the page's clock is unknown again until it reports for that serial, and being
+    // behind (from another speed, say) is over: every picture is decoded again.
     void forgetClock() {
         std::lock_guard<std::mutex> lock(clockMutex);
         clockPts = NAN;
+        behindUntil = 0;
     }
 
     void setClock(double pts, double rate, bool moving, int clockSerial) {
@@ -1071,8 +1073,8 @@ struct Player::Session {
                 if (!isVideo) resetAudio();
             }
             if (current == serial) {
-                // Hidden, or falling behind faster than 1× (a picture came late within the last
-                // second): the pictures nothing refers to aren't decoded at all.
+                // Hidden, or falling behind (a picture came late within the last second): the
+                // pictures nothing refers to aren't decoded at all.
                 if (isVideo) {
                     const bool behind = SteadyClock::now().time_since_epoch().count() < behindUntil.load();
                     track.codec->skip_frame = hidden || behind ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
@@ -1197,9 +1199,10 @@ struct Player::Session {
                 return;
             }
         }
-        // Faster than 1×: a picture whose time has already passed by the page's clock would only be
-        // skipped there; it isn't copied from the GPU or converted at all.
-        if (speed > 1.01 && !point.step) {
+        // Behind (heavy video, a speed above 1×): a picture whose time has already passed by the
+        // page's clock would only be skipped there; it isn't copied from the GPU or converted at
+        // all, so decoding catches up.
+        if (!point.step) {
             const double now = clockNow();
             if (!std::isnan(now) && pts + length < now - 0.02) {
                 ++lateDropped;
@@ -1548,6 +1551,11 @@ void Player::setHidden(bool hidden) {
 
 void Player::setClock(double seconds, double rate, bool moving, int serial) {
     if (session_) session_->setClock(seconds, rate, moving, serial);
+}
+
+uniapi::json Player::stats() const {
+    if (!session_) return {{"late", 0}, {"hidden", 0}};
+    return {{"late", session_->lateDropped.load()}, {"hidden", session_->hiddenDropped.load()}};
 }
 
 int Player::videoWidth() const { return session_ && session_->video.codec ? session_->layout.width : 0; }

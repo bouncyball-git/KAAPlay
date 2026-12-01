@@ -74,10 +74,12 @@ public:
     // pictures only) to keep up with the clock, but not converted or sent.
     void setHidden(bool hidden);
     // The page's clock (media seconds, the speed it moves at, whether it moves, and the serial it
-    // is for), for the decoders: while hidden, and to skip late pictures faster than 1×.
+    // is for), for the decoders: while hidden, and to skip pictures that come too late.
     void setClock(double seconds, double rate, bool moving, int serial);
 
     const std::string& path() const { return request_.path; }
+    // Pictures C++ didn't send this session: {late (came after their time), hidden}.
+    uniapi::json stats() const;
     // The open video's size (0 when none), for the still sink.
     int videoWidth() const;
     int videoHeight() const;

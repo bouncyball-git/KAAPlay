@@ -206,6 +206,7 @@ int main() {
         return path.has_value();
     });
 
+    app.expose("stats", [&] { return player.stats(); });
     app.expose("seek", [&](double seconds, bool exact) { return player.seek(seconds, exact); });
     app.expose("step", [&](int direction, double from) { return player.step(direction, from); });
     app.expose("speed", [&](double rate, double at) { return player.setSpeed(rate, at); });

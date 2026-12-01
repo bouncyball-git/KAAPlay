@@ -72,13 +72,14 @@ KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--mute] [--profil
 ```
 
 Files can also be dropped on the window or opened with **O**. The window remembers where it was.
-The transport is |< < ▶ > >|: previous clip in the folder, one frame back, play, one frame on,
-next clip. After the time, the playback speed: its value above a wheel, as in MLVRaw Lab (¼× to
+The transport is |< [ < ▶ > ] >|, as in MLVRaw Lab: previous clip in the folder, set the in point,
+one frame back, play, one frame on, set the out point, next clip (Alt+click on [ or ] clears that
+point; a point set lights its button). After the speed: Repeat (pressed while on) and, while a
+range is set, Clear. After the time, the playback speed: its value above a wheel, as in MLVRaw Lab (¼× to
 4×, the sound keeps its pitch): drag the wheel (Ctrl: finer; it snaps to 1×), or scroll it (whole
 speeds above 1×, quarters below; Ctrl: quarters and tenths); double-click it or click the value
 for 1×. On the right, before the settings, the volume with the level meters (left over right)
-above its slider. The settings button (gear) has the audio and subtitle tracks, the in and out
-points, repeat, and saving; its HELP heading (or **?**) shows the keys:
+above its slider. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys:
 
 | Key | |
 |---|---|
@@ -89,7 +90,7 @@ points, repeat, and saving; its HELP heading (or **?**) shows the keys:
 | P / N | previous / next clip in the folder (natural order: clip2 before clip10) |
 | - / = / Backspace | slower / faster / normal speed (the speed wheel's steps) |
 | [ / ] / \ | in point / out point (plays round between them) / clear |
-| R | repeat the file (or the in–out range) |
+| R | repeat: at the end, play again from the start (or the in point) |
 | A / C | next audio track / next subtitles (and off) |
 | ↑ / ↓, mouse wheel | volume |
 | M | mute |
@@ -113,8 +114,11 @@ picture.
   move when muted too).
 - **Hidden or minimised**: no pictures are converted or sent, and only reference pictures are
   decoded, kept level with the sound by the page's clock; the sound goes on.
-- **Faster than 1×**: pictures whose time has passed are dropped before they're copied from the
-  GPU, and while that happens only reference pictures are decoded, so the sound never waits.
+- **Falling behind** (heavy video, a speed above 1×): pictures whose time has passed are dropped
+  before they're copied from the GPU, and for a second after one, only reference pictures are
+  decoded, so the pictures catch up and the sound never waits. After a seek or a speed change
+  the sound waits for the first picture (and two more ready, at most a second), so they start
+  together.
 - **The GPU lost** (a driver crash or update): the picture comes back when the GPU does; lost
   three times in a minute, or not back within 3 s, drawing moves to the CPU (slower, same colours).
 - **Exporting a range** starts at the keyframe at or before the in point (stream copy can't cut

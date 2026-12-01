@@ -69,6 +69,9 @@
         <button type="button" id="previous-clip" class="icon" title="Previous clip in the folder (P)" aria-label="Previous clip">
             <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/></svg>
         </button>
+        <button type="button" id="mark-in" class="icon" title="Set the in point ([) — Alt+click clears it" aria-label="Set the in point">
+            <svg viewBox="0 0 24 24"><path class="line" d="M9 4H6v16h3"/><path class="line thin" d="M12 12h7"/></svg>
+        </button>
         <button type="button" id="frame-back" class="icon" title="One frame back (,)" aria-label="One frame back">
             <svg viewBox="0 0 24 24"><path d="M15 6.5v11L7 12zM16.5 6.5h2v11h-2z"/></svg>
         </button>
@@ -80,6 +83,9 @@
         <button type="button" id="frame-forward" class="icon" title="One frame on (.)" aria-label="One frame on">
             <svg viewBox="0 0 24 24"><path d="M9 6.5v11l8-5.5zM5.5 6.5h2v11h-2z"/></svg>
         </button>
+        <button type="button" id="mark-out" class="icon" title="Set the out point (]) — Alt+click clears it" aria-label="Set the out point">
+            <svg viewBox="0 0 24 24"><path class="line" d="M15 4h3v16h-3"/><path class="line thin" d="M5 12h7"/></svg>
+        </button>
         <button type="button" id="next-clip" class="icon" title="Next clip in the folder (N)" aria-label="Next clip">
             <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM14.5 12L6 18V6z"/></svg>
         </button>
@@ -88,7 +94,12 @@
             <button type="button" id="speed-value" title="Playback speed (click: back to 1×)">1×</button>
             <canvas id="speed-wheel" title="Playback speed, ¼× to 4×: drag it (Ctrl: finer), or scroll: 1× steps above 1×, ¼ below (Ctrl: ¼ above, 0.1 below); double-click: 1×"></canvas>
         </div>
-        <span id="badges"><span id="loop-badge" class="badge" hidden>A–B</span><span id="repeat-badge" class="badge" hidden>Repeat</span></span>
+        <button type="button" id="repeat" class="icon toggle" title="Repeat (R): at the end, play again from the start (or the in point)" aria-label="Repeat" aria-pressed="false">
+            <svg viewBox="0 0 24 24"><path class="line thin" d="M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4"/></svg>
+        </button>
+        <button type="button" id="clear-range" class="icon" title="Clear the in and out points (\)" aria-label="Clear the in and out points" hidden>
+            <svg viewBox="0 0 24 24"><path class="line" d="M7 5H4v14h3M17 5h3v14h-3"/><path class="line thin" d="M9.5 9.5l5 5M14.5 9.5l-5 5"/></svg>
+        </button>
         <span class="spacer"></span>
         <div class="volume">
             <button type="button" id="mute" class="icon" title="Mute (M)" aria-label="Mute">

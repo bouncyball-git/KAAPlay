@@ -66,8 +66,10 @@ const duration = () => (state.info && state.info.duration) || 0;
 
 // --- Streams and events from C++ (registered at once, before the page connects) ---------------
 
-// A new serial: what belongs to the old one goes.
-function startSerial(serial, start) {
+// A new serial: what belongs to the old one goes. `known`: it belongs to the open file (a seek,
+// a step, a speed); not known: its first picture or sound came before "opened" (another file,
+// which may or may not have video: the sound waits for "opened" or a picture).
+function startSerial(serial, start, known = true) {
     if (serial <= state.serial) return;
     state.serial = serial;
     state.startTime = start;
@@ -78,12 +80,23 @@ function startSerial(serial, start) {
     state.endingSince = 0;
     audio.flush(serial, start);
     state.wall = { pts: start, at: performance.now(), running: false };
+    state.awaitPicture = known ? hasVideo() : true;
+    state.awaitSince = performance.now();
+    updateAudioGate();
     updatePlayState();
+}
+
+// The sound waits for the first picture after opening, seeking or a speed change (at most a
+// second): with heavy video that picture takes longer than the sound to come, and pictures that
+// start late never catch up.
+function updateAudioGate() {
+    if (!state.paused && !state.awaitPicture) audio.play();
+    else audio.pause();
 }
 
 app.stream('video', (bytes, meta) => {
     if (meta.s < state.serial) return undefined;  // stale: the slot goes straight back
-    if (meta.s > state.serial) startSerial(meta.s, state.pendingTarget);
+    if (meta.s > state.serial) startSerial(meta.s, state.pendingTarget, false);
     // A subtitle in the slot is copied out now: the slot goes back once the picture is drawn.
     const sub = meta.sub !== undefined ? decodeBitmapSubtitle(bytes, meta.sub) : undefined;
     return new Promise((resolve) => state.frames.push({ pts: meta.pts, bytes, meta, sub, release: resolve }));
@@ -91,7 +104,7 @@ app.stream('video', (bytes, meta) => {
 
 app.stream('audio', (bytes, meta) => {
     if (meta.s < state.serial) return undefined;
-    if (meta.s > state.serial) startSerial(meta.s, state.pendingTarget);
+    if (meta.s > state.serial) startSerial(meta.s, state.pendingTarget, false);
     return audio.push(bytes, meta);
 });
 
@@ -99,6 +112,7 @@ app.on('opened', (info) => {
     state.info = info;
     state.pendingTarget = info.start || 0;
     startSerial(info.s, info.start || 0);
+    if (!info.video) state.awaitPicture = false;  // (its sound may have come first: no picture to wait for)
     state.eofSerial = -1;
     state.lastPts = info.start || 0;
     state.stepped = false;
@@ -228,7 +242,16 @@ function tick(now) {
             if (state.stepped) state.stepPts = first.pts;
             showFrame(first);
         }
-    } else if (!state.paused) {
+    }
+    // The sound starts once the first picture shows and two more are ready (a little headroom for
+    // heavy video), or after a second whatever there is.
+    if (state.awaitPicture && ((state.drawnSerial === state.serial && frames.length >= 2) || now - state.awaitSince > 1000)) {
+        state.awaitPicture = false;
+        updateAudioGate();
+    }
+    if (state.drawnSerial !== state.serial) {
+        // (waiting for the first picture)
+    } else if (!state.paused && !state.awaitPicture) {
         const t = clockNow();
         if (t !== null) {
             // The latest picture due by the middle of the coming refresh; older ones are skipped.
@@ -324,8 +347,7 @@ function setPaused(paused) {
         state.wall = { pts, at: now, running: !paused && state.drawnSerial === state.serial };
     }
     state.paused = paused;
-    if (paused) audio.pause();
-    else audio.play();
+    updateAudioGate();
     updatePlayState();
     wakeControls();
 }
@@ -341,7 +363,7 @@ async function seek(seconds, exact) {
     state.stepped = false;
     const serial = await app.native.seek(target, exact);
     if (serial) startSerial(serial, target);
-    if (!state.paused) audio.play();
+    updateAudioGate();
 }
 
 const seekBy = (delta) => seek(currentTime() + delta, true);
@@ -434,7 +456,7 @@ async function sendSpeed() {
     state.pendingTarget = at;
     const serial = await app.native.speed(rate, at);
     if (serial) startSerial(serial, at);
-    if (!state.paused) audio.play();
+    updateAudioGate();
 }
 
 function showSpeed() {
@@ -604,10 +626,18 @@ function clearLoop() {
     updateLoopMarks();
 }
 
+// One point gone (Alt+click on its button).
+function clearLoopPoint(which) {
+    if (state.loop[which] === null) return;
+    state.loop[which] = null;
+    toast(`${which === 'in' ? 'In' : 'Out'} point cleared`);
+    updateLoopMarks();
+}
+
 function toggleRepeat() {
     state.repeat = !state.repeat;
     toast(state.repeat ? 'Repeat on' : 'Repeat off');
-    updateBadges();
+    updateRangeButtons();
 }
 
 function updateLoopMarks() {
@@ -620,12 +650,20 @@ function updateLoopMarks() {
     seekBar.querySelector('.mark.in').hidden = a === null;
     seekBar.querySelector('.mark.out').hidden = b === null;
     seekBar.querySelector('.loop').hidden = a === null || b === null;
-    updateBadges();
+    updateRangeButtons();
 }
 
-function updateBadges() {
-    $('loop-badge').hidden = state.loop.in === null || state.loop.out === null;
-    $('repeat-badge').hidden = !state.repeat;
+// The in and out buttons lit while their point is set, clear shown while either is, repeat pressed.
+function updateRangeButtons() {
+    const { in: a, out: b } = state.loop;
+    $('mark-in').classList.toggle('set', a !== null);
+    $('mark-out').classList.toggle('set', b !== null);
+    $('mark-in').title = a === null ? 'Set the in point ([) — Alt+click clears it' : `In point ${formatTime(a, true)}: click to move it here ([), Alt+click clears it`;
+    $('mark-out').title = b === null ? 'Set the out point (]) — Alt+click clears it' : `Out point ${formatTime(b, true)}: click to move it here (]), Alt+click clears it`;
+    $('clear-range').hidden = a === null && b === null;
+    $('repeat').setAttribute('aria-pressed', String(state.repeat));
+    $('mark-in').disabled = !state.info;
+    $('mark-out').disabled = !state.info;
 }
 
 // --- Saving a frame, exporting a range ---------------------------------------------------------
@@ -698,6 +736,7 @@ async function openNeighbour(direction) {
 function updateFrameButtons() {
     $('frame-back').disabled = !hasVideo();
     $('frame-forward').disabled = !hasVideo();
+    updateRangeButtons();
 }
 
 // --- Other actions -----------------------------------------------------------------------------
@@ -949,12 +988,6 @@ function renderMenu() {
         });
         return b;
     };
-    const chips = (items) => {
-        const row = document.createElement('div');
-        row.className = 'chips';
-        row.append(...items);
-        menu.append(row);
-    };
 
     const info = state.info;
     if (info) {
@@ -968,14 +1001,7 @@ function renderMenu() {
         for (const t of info.tracks.subtitles) {
             menu.append(button(trackLabel(t), t.index === info.subtitleTrack, () => selectTracks(currentAudio(), t.index)));
         }
-        section('In and out');
         const { in: a, out: b } = state.loop;
-        chips([
-            button(a === null ? 'Set in [' : `In ${formatTime(a)}`, a !== null, () => setLoopPoint('in'), ''),
-            button(b === null ? 'Set out ]' : `Out ${formatTime(b)}`, b !== null, () => setLoopPoint('out'), ''),
-            button('Clear \\', false, clearLoop, '', a === null && b === null),
-            button('Repeat R', state.repeat, toggleRepeat, ''),
-        ]);
         section('Save');
         menu.append(button('Save frame as PNG…   Ctrl+S', false, () => { closeMenu(); saveFrame(); }, 'item', !hasVideo()));
         menu.append(button('Export in–out range…   Ctrl+E', false, () => { closeMenu(); exportRange(); }, 'item',
@@ -1024,6 +1050,10 @@ $('frame-back').addEventListener('click', () => step(-1));
 $('frame-forward').addEventListener('click', () => step(1));
 $('previous-clip').addEventListener('click', () => openNeighbour(-1));
 $('next-clip').addEventListener('click', () => openNeighbour(1));
+$('mark-in').addEventListener('click', (event) => (event.altKey ? clearLoopPoint('in') : setLoopPoint('in')));
+$('mark-out').addEventListener('click', (event) => (event.altKey ? clearLoopPoint('out') : setLoopPoint('out')));
+$('clear-range').addEventListener('click', () => { clearLoop(); toast('In and out cleared'); });
+$('repeat').addEventListener('click', toggleRepeat);
 $('open').addEventListener('click', () => openFile());
 $('welcome-open').addEventListener('click', () => openFile());
 $('fullscreen').addEventListener('click', () => toggleFullscreen());
@@ -1123,7 +1153,9 @@ function toggleStats(on = $('stats').hidden) {
 
 let lastDrawn = 0;
 let lastStatsAt = performance.now();
+let nativeStats = { late: 0, hidden: 0 };
 function renderStats() {
+    app.native.stats().then((s) => { nativeStats = s; }).catch(() => {});
     const now = performance.now();
     const fps = ((state.stats.drawn - lastDrawn) * 1000) / (now - lastStatsAt);
     lastDrawn = state.stats.drawn;
@@ -1140,7 +1172,8 @@ function renderStats() {
                 `Video   ${v.codec} ${v.width}×${v.height} @ ${v.fps.toFixed(3)} fps`,
                 `        ${v.pixelFormat} → ${v.outputFormat}`,
                 `Decoder ${state.stats.hw ? `hardware (${v.hardware})` : 'software'}`,
-                `Drawn   ${fps.toFixed(1)} fps · ${state.stats.dropped} skipped · ${state.frames.length} waiting`);
+                `Drawn   ${fps.toFixed(1)} fps · ${state.stats.dropped} skipped · ${state.frames.length} waiting`,
+                `        ${nativeStats.late} too late to send · ${nativeStats.hidden} not sent while hidden`);
         }
         if (info.audio) {
             const a = info.audio;
@@ -1159,7 +1192,7 @@ function renderStats() {
 
 setVolume(state.volume, state.muted);
 updatePlayState();
-updateBadges();
+updateRangeButtons();
 updateFrameButtons();
 updateNeighbours();
 layout();
