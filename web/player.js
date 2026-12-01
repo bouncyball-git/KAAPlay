@@ -20,8 +20,6 @@ import { TextSubtitles } from './subtitles.js';
 const app = uniapi.connect({ page: 'player' });
 const $ = (id) => document.getElementById(id);
 
-const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
-
 const host = new RendererHost($('video'), {
     onChange: () => {
         layout();
@@ -296,7 +294,7 @@ setInterval(() => {
 setInterval(() => {
     if (!state.info) return;
     const moving = !state.paused && (hasAudio() ? audio.moving() : state.wall.running);
-    app.emit('clock', { t: currentTime(), rate: state.speed, moving });
+    app.emit('clock', { t: currentTime(), rate: state.speed, moving, s: state.serial });
 }, 250);
 document.addEventListener('visibilitychange', () => app.native.hidden(document.hidden).catch(() => {}));
 
@@ -369,27 +367,183 @@ async function step(direction) {
     startSerial(result.s, result.pts);
 }
 
-async function setSpeed(rate) {
-    rate = Math.min(4, Math.max(0.25, rate));
-    if (rate === state.speed) return;
+// --- Playback speed: a value above a wheel, as MLVRaw Lab's ------------------------------------
+//
+// ¼× to 4× on a wheel turned in octaves (its turn is log2 of the speed): dragged, it turns freely
+// (Ctrl: four times finer) and snaps to 1× near the middle; scrolled, it steps (speedStep).
+// Double-click it, or click the value: 1×. C++ starts a new serial at each change (the sound
+// queued at the old speed goes), so a drag sends a few a second, not every move.
+
+const SPEED_LOWEST = 0.25;
+const SPEED_HIGHEST = 4;
+let speedTurn = 0;           // where the wheel is turned to (log2 of the speed, unsnapped)
+let speedSent = 1;           // the speed C++ plays at
+let speedSentAt = 0;
+let speedTimer = 0;
+
+const formatSpeed = (rate) => `${Number(rate.toFixed(2))}×`;
+
+// The scroll wheel's steps: above 1× whole speeds (2×, 3×, 4×; Ctrl: quarters), below 1×
+// quarters (0.75×, 0.5×, 0.25×; Ctrl: tenths); a speed between steps goes to the next one that
+// way, and passing 1× stops there.
+function speedStep(speed, up, fine) {
+    const eps = 1e-6;
+    const above = speed > 1 + eps || (speed >= 1 - eps && up);
+    const grid = above ? (fine ? 0.25 : 1) : (fine ? 0.1 : 0.25);
+    let next = up ? (Math.floor(speed / grid + eps) + 1) * grid : (Math.ceil(speed / grid - eps) - 1) * grid;
+    if ((speed < 1 - eps && next > 1) || (speed > 1 + eps && next < 1)) next = 1;
+    return Math.min(SPEED_HIGHEST, Math.max(SPEED_LOWEST, Math.round(next * 100) / 100));
+}
+
+// Sets the speed; at once (`now`), or for a drag, a few times a second. The promise settles once
+// C++ plays at it.
+function setSpeed(rate, now = true) {
+    speedTurn = Math.log2(Math.min(SPEED_HIGHEST, Math.max(SPEED_LOWEST, rate)));
+    return applySpeed(now);
+}
+
+function applySpeed(now = true) {
+    speedTurn = Math.min(Math.log2(SPEED_HIGHEST), Math.max(Math.log2(SPEED_LOWEST), speedTurn));
+    const rate = Math.abs(speedTurn) < 0.04 ? 1 : Math.round(2 ** speedTurn * 100) / 100;
+    if (rate !== state.speed) {
+        if (!hasAudio()) {  // the wall clock goes on from here at the new rate
+            const at = clockNow() ?? state.lastPts;
+            state.wall = { pts: at, at: performance.now(), running: state.wall.running };
+        }
+        state.speed = rate;
+    }
+    showSpeed();
+    clearTimeout(speedTimer);
+    const wait = now ? 0 : Math.max(0, 180 - (performance.now() - speedSentAt));
+    if (wait === 0) return sendSpeed();
+    speedTimer = setTimeout(sendSpeed, wait);
+    return Promise.resolve();
+}
+
+async function sendSpeed() {
+    const rate = state.speed;
+    if (!state.info) {  // nothing open: the next file plays at it
+        speedSent = rate;
+        await app.native.speed(rate, 0).catch(() => {});
+        return;
+    }
+    if (rate === speedSent) return;
+    speedSent = rate;
+    speedSentAt = performance.now();
     const at = currentTime();
-    state.speed = rate;
-    updateBadges();
-    toast(`Speed ${formatSpeed(rate)}`);
-    if (!state.info) return;
     state.pendingTarget = at;
     const serial = await app.native.speed(rate, at);
     if (serial) startSerial(serial, at);
     if (!state.paused) audio.play();
 }
 
-function stepSpeed(direction) {
-    const index = SPEEDS.findIndex((s) => s >= state.speed - 1e-6);
-    const next = SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, (index < 0 ? SPEEDS.length - 1 : index) + direction))];
-    setSpeed(next);
+function showSpeed() {
+    const text = formatSpeed(state.speed);
+    $('speed-value').textContent = text;
+    $('speed-wheel').setAttribute('aria-valuetext', text);
+    $('speed-value').closest('.speed').classList.toggle('changed', state.speed !== 1);
+    drawRoller($('speed-wheel'), speedTurn * 0.9);
 }
 
-const formatSpeed = (rate) => `${Number(rate.toFixed(2))}×`;
+const stepSpeed = (direction, fine = false) => setSpeed(speedStep(state.speed, direction > 0, fine));
+
+// A roller, as under a grading panel's colour wheels (MLVRaw Lab's shared/web/js/grade.js): a
+// ridged cylinder whose ridges roll round as it turns.
+function drawRoller(canvas, turn) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(canvas.clientWidth * dpr);
+    const h = Math.round(canvas.clientHeight * dpr);
+    if (!w || !h) return;
+    if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+    }
+    const g = canvas.getContext('2d');
+    // The body: a cylinder lit from the front (lighter in the middle, dark at its sides).
+    const body = g.createLinearGradient(0, 0, w, 0);
+    body.addColorStop(0, '#0f1013');
+    body.addColorStop(0.5, '#2c3038');
+    body.addColorStop(1, '#0f1013');
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = body;
+    g.beginPath();
+    g.roundRect(0, 0, w, h, 3 * dpr);
+    g.fill();
+    // The ridges round its surface: a ridge at angle a shows at x = middle + radius × sin(a),
+    // brighter as it faces the front (cos(a)).
+    const ridges = 36;
+    const phase = turn * Math.PI;
+    const full = 2 * Math.PI;
+    const r = w / 2 - 2 * dpr;
+    g.lineCap = 'round';
+    for (let k = 0; k < ridges; k++) {
+        let a = ((((k / ridges) * full + phase) % full) + full) % full;
+        if (a > Math.PI) a -= full;
+        if (Math.abs(a) >= Math.PI / 2) continue;  // round the back
+        const facing = Math.cos(a);
+        const x = w / 2 + r * Math.sin(a);
+        g.strokeStyle = `rgba(210, 216, 226, ${0.08 + 0.5 * facing * facing})`;
+        g.lineWidth = Math.max(1, dpr * (0.6 + 0.9 * facing));
+        g.beginPath();
+        g.moveTo(x, 2.5 * dpr);
+        g.lineTo(x, h - 2.5 * dpr);
+        g.stroke();
+    }
+    // Top and bottom edges a little lighter, as the rim of a wheel.
+    g.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+    g.lineWidth = dpr;
+    g.beginPath();
+    g.roundRect(dpr / 2, dpr / 2, w - dpr, h - dpr, 3 * dpr);
+    g.stroke();
+}
+
+{
+    const wheel = $('speed-wheel');
+    let dragX = null;
+    wheel.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        dragX = event.clientX;
+        wheel.setPointerCapture(event.pointerId);
+    });
+    wheel.addEventListener('pointermove', (event) => {
+        if (dragX === null) return;
+        speedTurn += (event.clientX - dragX) / (event.ctrlKey ? 640 : 160);
+        dragX = event.clientX;
+        applySpeed(false);
+    });
+    const end = () => {
+        if (dragX === null) return;
+        dragX = null;
+        applySpeed(true);  // (where it was let go, at once)
+    };
+    wheel.addEventListener('pointerup', end);
+    wheel.addEventListener('pointercancel', end);
+    let wheelSum = 0;  // a touchpad's small deltas, until they make a notch
+    wheel.addEventListener('wheel', (event) => {
+        event.preventDefault();
+        event.stopPropagation();  // (not the picture's volume wheel)
+        const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? -event.deltaY : event.deltaX;  // up, right: faster
+        const px = event.deltaMode === 1 ? delta * 33 : event.deltaMode === 2 ? delta * 100 : delta;
+        let notches;
+        if (Math.abs(px) >= 50) {
+            notches = Math.sign(px) * Math.max(1, Math.round(Math.abs(px) / 100));
+            wheelSum = 0;
+        } else {
+            wheelSum += px;
+            notches = Math.trunc(wheelSum / 50);
+            wheelSum -= notches * 50;
+        }
+        if (!notches) return;
+        let speed = state.speed;
+        for (let i = 0; i < Math.abs(notches); i++) speed = speedStep(speed, notches > 0, event.ctrlKey);
+        setSpeed(speed);
+    }, { passive: false });
+    wheel.addEventListener('dblclick', () => setSpeed(1));
+    wheel.setAttribute('role', 'slider');
+    wheel.setAttribute('aria-label', 'Playback speed');
+    new ResizeObserver(() => requestAnimationFrame(showSpeed)).observe(wheel);
+    $('speed-value').addEventListener('click', () => setSpeed(1));
+}
 
 // --- Tracks ------------------------------------------------------------------------------------
 
@@ -470,8 +624,6 @@ function updateLoopMarks() {
 }
 
 function updateBadges() {
-    $('speed-badge').hidden = state.speed === 1;
-    $('speed-badge').textContent = formatSpeed(state.speed);
     $('loop-badge').hidden = state.loop.in === null || state.loop.out === null;
     $('repeat-badge').hidden = !state.repeat;
 }
@@ -804,9 +956,6 @@ function renderMenu() {
         menu.append(row);
     };
 
-    section('Speed');
-    chips(SPEEDS.map((s) => button(formatSpeed(s), Math.abs(s - state.speed) < 1e-6, () => setSpeed(s), '')));
-
     const info = state.info;
     if (info) {
         section('Audio');
@@ -832,8 +981,17 @@ function renderMenu() {
         menu.append(button('Export in–out range…   Ctrl+E', false, () => { closeMenu(); exportRange(); }, 'item',
                            a === null || b === null || state.exporting));
     }
-    section('Help');
-    menu.append(button('Keys   ?', false, () => { closeMenu(); toggleKeys(true); }));
+    // Help: the heading itself opens the keys.
+    const help = document.createElement('h3');
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'heading';
+    open.id = 'menu-help';
+    open.textContent = 'Help';
+    open.title = 'The keys (?)';
+    open.addEventListener('click', () => { closeMenu(); toggleKeys(true); });
+    help.append(open);
+    menu.append(help);
 }
 
 function openMenu() {

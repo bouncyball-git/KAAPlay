@@ -1,6 +1,7 @@
 // KAAPlay: a video player whose UI is a web page (uniapi) and whose decoding is FFmpeg's.
 //
-//   KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|...] [--mute] [--devtools] [--remote-debugging-port=N]
+//   KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|...] [--mute] [--profile=<folder>] [--devtools]
+//           [--remote-debugging-port=N]
 //   KAAPlay --selftest=<folder>          (development builds) runs the self-test, see web/selftest.js
 //
 // What the page calls (web/player.js):
@@ -17,7 +18,7 @@
 //   stillSink(width, height)         makes the sink the page publishes a frame to be saved into
 //   neighbours()                     -> {previous, next}: the clips beside this one in its folder
 //   openNeighbour(direction)         opens the previous (-1) or next (+1) one -> whether there was one
-// Events from the page: "clock" {t, rate, moving}. Events to it: "opened" (the file's details),
+// Events from the page: "clock" {t, rate, moving, s}. Events to it: "opened" (the file's details),
 // "eof", "error", "closed", "subtitle", "export" (progress), "saved"; streams "video" and "audio".
 
 #include "export.hpp"
@@ -82,6 +83,7 @@ int main() {
     bool devTools = false;
     bool mute = false;
     std::string selftest;  // the self-test's folder
+    std::string profile;   // --profile: the web engine's profile folder (empty: the user's usual one)
     // Sound starts without a click first (a file given on the command line, or dropped).
     std::string browserArguments = "--autoplay-policy=no-user-gesture-required";
     for (const std::string& arg : uniapi::arguments()) {
@@ -95,6 +97,8 @@ int main() {
             browserArguments += " " + arg;  // drive the page from outside (DevTools protocol)
         } else if (arg.rfind("--selftest=", 0) == 0) {
             selftest = arg.substr(11);
+        } else if (arg.rfind("--profile=", 0) == 0) {
+            profile = arg.substr(10);  // a profile of its own: settings, storage (two instances side by side)
         } else if (!arg.empty() && arg[0] != '-' && file.empty()) {
             file = arg;
         }
@@ -112,6 +116,10 @@ int main() {
     options.contextMenu = false;
     options.devTools = devTools;
     options.browserArguments = browserArguments;
+    if (!profile.empty()) {
+        options.dataDirectory = fs::absolute(fs::u8path(profile)).u8string();
+        options.rememberPlacement.clear();
+    }
 
     json selftestInfo = nullptr;
 #ifdef KAAPLAY_TESTS
@@ -208,7 +216,7 @@ int main() {
         updateHidden();
     });
     app.on("clock", [&](const json& c) {
-        player.setClock(c.value("t", 0.0), c.value("rate", 1.0), c.value("moving", false));
+        player.setClock(c.value("t", 0.0), c.value("rate", 1.0), c.value("moving", false), c.value("s", 0));
     });
     app.expose("fullscreen", [&](const json& args, const uniapi::Reply& reply) {
         const bool on = args.size() > 0 && args[0].is_boolean() ? args[0].get<bool>() : !app.fullscreen();

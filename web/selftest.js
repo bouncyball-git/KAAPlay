@@ -274,18 +274,63 @@ export async function runSelfTest(k, config) {
         return sync;
     });
 
-    await step('speed 2× and 0.5× (sound keeps time)', async () => {
+    await step('speed wheel (as MLVRaw Lab\'s): scroll, drag, click, ¼× to 4×', async () => {
+        const wheel = document.getElementById('speed-wheel');
+        const value = document.getElementById('speed-value');
+        const read = () => value.textContent;
+        const scroll = (notches, ctrlKey = false) => wheel.dispatchEvent(
+            new WheelEvent('wheel', { deltaY: notches > 0 ? -100 : 100, ctrlKey, cancelable: true, bubbles: true }));
+        await pause();
+        const seen = [read()];
+        for (let i = 0; i < 4; i++) { scroll(1); seen.push(read()); }            // 2×, 3×, 4×, 4× (the most)
+        for (let i = 0; i < 6; i++) { scroll(-1); seen.push(read()); }           // 3×, 2×, 1×, 0.75×, 0.5×, 0.25×
+        scroll(-1); seen.push(read());                                         // 0.25× (the least)
+        scroll(1, true); seen.push(read());                                    // Ctrl: tenths, 0.3×
+        value.click(); seen.push(read());                                      // 1×
+        const rect = wheel.getBoundingClientRect();
+        const drag = (dx) => {
+            const x = rect.left + rect.width / 2;
+            const y = rect.top + rect.height / 2;
+            wheel.dispatchEvent(new PointerEvent('pointerdown', { clientX: x, clientY: y, button: 0, pointerId: 1, bubbles: true }));
+            wheel.dispatchEvent(new PointerEvent('pointermove', { clientX: x + dx, clientY: y, pointerId: 1, bubbles: true }));
+            wheel.dispatchEvent(new PointerEvent('pointerup', { clientX: x + dx, clientY: y, pointerId: 1, bubbles: true }));
+        };
+        drag(160); seen.push(read());                                          // one octave: 2×
+        drag(-320); seen.push(read());                                         // two back: 0.5×
+        wheel.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); seen.push(read());  // 1×
+        const expected = ['1×', '2×', '3×', '4×', '4×', '3×', '2×', '1×', '0.75×', '0.5×', '0.25×', '0.25×', '0.3×', '1×', '2×', '0.5×', '1×'];
+        check(seen.join() === expected.join(), 'the wheel\'s speeds', { seen, expected });
+        await sleep(300);
+        const menu = document.getElementById('menu-button');
+        menu.click();
+        await sleep(50);
+        const menuText = document.getElementById('menu').textContent;
+        check(!/Speed|0\.25×|Keys/.test(menuText), 'the menu has no speed or "Keys" item', { menuText });
+        document.getElementById('menu-help').click();
+        await sleep(50);
+        const keysShown = !document.getElementById('keys').hidden;
+        document.getElementById('keys').click();
+        check(keysShown && document.getElementById('menu').hidden, 'clicking HELP opens the keys', { keysShown });
+        return { seen };
+    });
+
+    await step('speed 2×, 4× and 0.5× (sound keeps time)', async () => {
+        // The clip is 8 s: each speed is measured from 0.5 s for 1 s (4× ends at about 6 s).
         const result = {};
-        for (const rate of [2, 0.5]) {
-            await k.seek(1, true);
-            await k.setSpeed(rate);
-            await sleep(700);
-            const sync = await measureSync(1500);
-            result[rate] = sync;
-            check(Math.abs(sync.clockRate - rate) < 0.08 * rate, `the clock at ${rate}×`, sync);
-            check(Math.abs(sync.avgMs) < 25 * Math.max(1, rate), `pictures with the sound at ${rate}×`, sync);
+        k.setPaused(false);
+        try {
+            for (const rate of [2, 4, 0.5]) {
+                await k.seek(0.5, true);
+                await k.setSpeed(rate);
+                await sleep(300);
+                const sync = await measureSync(1000);
+                result[rate] = sync;
+                check(Math.abs(sync.clockRate - rate) < 0.08 * rate, `the clock at ${rate}×`, sync);
+                check(Math.abs(sync.avgMs) < 25 * Math.max(1, rate), `pictures with the sound at ${rate}×`, sync);
+            }
+        } finally {
+            await k.setSpeed(1);  // (whatever happened: the next steps play at 1×)
         }
-        await k.setSpeed(1);
         return result;
     });
 

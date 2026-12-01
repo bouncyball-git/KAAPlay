@@ -67,14 +67,18 @@ Linux and macOS: FFmpeg's development packages are found through pkg-config
 ## Using it
 
 ```
-KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--mute] [--devtools] [--remote-debugging-port=9222]
+KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--mute] [--profile=<folder>] [--devtools]
+        [--remote-debugging-port=9222]
 ```
 
 Files can also be dropped on the window or opened with **O**. The window remembers where it was.
 The transport is |< < ▶ > >|: previous clip in the folder, one frame back, play, one frame on,
-next clip. On the right, before the settings, the volume with the level meters (left over right)
-above its slider. The settings button (gear) has the speed, the audio and subtitle tracks, the in and out points,
-repeat, and saving; **?** lists the keys:
+next clip. After the time, the playback speed: its value above a wheel, as in MLVRaw Lab (¼× to
+4×, the sound keeps its pitch): drag the wheel (Ctrl: finer; it snaps to 1×), or scroll it (whole
+speeds above 1×, quarters below; Ctrl: quarters and tenths); double-click it or click the value
+for 1×. On the right, before the settings, the volume with the level meters (left over right)
+above its slider. The settings button (gear) has the audio and subtitle tracks, the in and out
+points, repeat, and saving; its HELP heading (or **?**) shows the keys:
 
 | Key | |
 |---|---|
@@ -83,7 +87,7 @@ repeat, and saving; **?** lists the keys:
 | J / L | back / forward 10 s |
 | , / . | one frame back / on (pauses; stepping back again is instant, from the step cache) |
 | P / N | previous / next clip in the folder (natural order: clip2 before clip10) |
-| - / = / Backspace | slower / faster (0.25× to 4×, the sound keeps its pitch) / normal speed |
+| - / = / Backspace | slower / faster / normal speed (the speed wheel's steps) |
 | [ / ] / \ | in point / out point (plays round between them) / clear |
 | R | repeat the file (or the in–out range) |
 | A / C | next audio track / next subtitles (and off) |
@@ -109,12 +113,16 @@ picture.
   move when muted too).
 - **Hidden or minimised**: no pictures are converted or sent, and only reference pictures are
   decoded, kept level with the sound by the page's clock; the sound goes on.
+- **Faster than 1×**: pictures whose time has passed are dropped before they're copied from the
+  GPU, and while that happens only reference pictures are decoded, so the sound never waits.
 - **The GPU lost** (a driver crash or update): the picture comes back when the GPU does; lost
   three times in a minute, or not back within 3 s, drawing moves to the CPU (slower, same colours).
 - **Exporting a range** starts at the keyframe at or before the in point (stream copy can't cut
   between keyframes) and keeps every stream the container can hold.
 
-`--mute` plays nothing audible without touching the saved volume. `--devtools` enables F12; in
+`--mute` plays nothing audible without touching the saved volume. `--profile=<folder>` gives the
+web engine a profile of its own (settings, storage), so a second instance can run beside the first
+(and get its own `--remote-debugging-port`). `--devtools` enables F12; in
 the console, `kaaplay` holds the player's state and functions. `--remote-debugging-port` lets
 tools drive the page over the DevTools protocol.
 
@@ -127,7 +135,8 @@ track; FFV1 10-bit; ProRes 4:2:2 10-bit; 641×361 4:4:4; FLAC; a broken file), t
 picture carries its frame number as blocks, so the test reads back from the GPU which picture is
 shown. It checks:
 
-- sync (the sound's clock minus the shown picture's time), at 1×, 2× and 0.5×;
+- sync (the sound's clock minus the shown picture's time), at 1×, 2×, 4× and 0.5×; the speed
+  wheel's steps (scroll, drag, click, double-click) and its limits;
 - the pixels against FFmpeg's own conversion of the same picture, on the GPU, after the GPU was
   lost and restored, and on the CPU renderer; 8-bit, 10-bit, 4:2:2, 4:4:4, odd sizes;
 - exact seeks and frame stepping, by key and by the buttons (the frame number shown), pause,

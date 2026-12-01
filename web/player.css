@@ -421,3 +421,41 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
 #seek .mark.in { left: calc(var(--in, 0) * 100%); }
 #seek .mark.out { left: calc(var(--out, 0) * 100%); }
 #seek .mark[hidden] { display: none; }
+
+/* --- Playback speed: its value above a wheel (MLVRaw Lab's) --- */
+
+.speed {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    width: 76px;
+    margin: -4px 0 -4px 14px;
+}
+#speed-value {
+    height: 15px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: none;
+    color: var(--muted);
+    font: 600 11px/15px var(--font);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+#speed-value:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); }
+.speed.changed #speed-value { color: var(--accent); }
+#speed-wheel { display: block; width: 100%; height: 12px; cursor: ew-resize; touch-action: none; border-radius: 3px; }
+
+/* The menu's Help heading opens the keys. */
+#menu h3 button.heading {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    cursor: pointer;
+}
+#menu h3 button.heading:hover { color: var(--text); background: none; text-decoration: underline; }

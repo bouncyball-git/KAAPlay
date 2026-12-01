@@ -392,6 +392,8 @@ struct Player::Session {
     int subtitleSerial = -1;          // the serial the last subtitle went out with
     uint64_t sentSubtitle = 0;        // and its id (0: none shown)
     std::atomic<uint64_t> hiddenDropped{0};
+    std::atomic<uint64_t> lateDropped{0};
+    std::atomic<SteadyClock::rep> behindUntil{0};  // decoding only reference pictures until then
 
     // Audio
     SwrContext* swr = nullptr;
@@ -480,6 +482,7 @@ struct Player::Session {
 
     void requestSeek(double target, bool exact, int newSerial, bool step = false) {
         serial = newSerial;  // the decoders drop what they hold at once
+        forgetClock();
         {
             std::lock_guard<std::mutex> lock(controlMutex);
             parked = false;
@@ -497,13 +500,21 @@ struct Player::Session {
     // A picture from the step cache is shown: reading and decoding wait for the next seek.
     void park(int newSerial) {
         serial = newSerial;
+        forgetClock();
         parked = true;
         wakeAll();
     }
 
     bool cancelled(int frameSerial) const { return abort || serial != frameSerial; }
 
-    void setClock(double pts, double rate, bool moving) {
+    // A new serial: the page's clock is unknown again until it reports for that serial.
+    void forgetClock() {
+        std::lock_guard<std::mutex> lock(clockMutex);
+        clockPts = NAN;
+    }
+
+    void setClock(double pts, double rate, bool moving, int clockSerial) {
+        if (clockSerial != serial) return;  // a report from before the latest seek
         std::lock_guard<std::mutex> lock(clockMutex);
         clockPts = pts;
         clockRate = rate;
@@ -1060,8 +1071,12 @@ struct Player::Session {
                 if (!isVideo) resetAudio();
             }
             if (current == serial) {
-                // Hidden: the pictures nothing refers to aren't decoded at all.
-                if (isVideo) track.codec->skip_frame = hidden ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+                // Hidden, or falling behind faster than 1× (a picture came late within the last
+                // second): the pictures nothing refers to aren't decoded at all.
+                if (isVideo) {
+                    const bool behind = SteadyClock::now().time_since_epoch().count() < behindUntil.load();
+                    track.codec->skip_frame = hidden || behind ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+                }
                 for (int attempt = 0; attempt < 2; ++attempt) {
                     const int sent = avcodec_send_packet(track.codec, item.eof ? nullptr : item.packet);
                     if (receive(track, frame, current, point, isVideo)) {
@@ -1179,6 +1194,16 @@ struct Player::Session {
             waitForClock(pts, frameSerial);
             if (hidden) {
                 ++hiddenDropped;
+                return;
+            }
+        }
+        // Faster than 1×: a picture whose time has already passed by the page's clock would only be
+        // skipped there; it isn't copied from the GPU or converted at all.
+        if (speed > 1.01 && !point.step) {
+            const double now = clockNow();
+            if (!std::isnan(now) && pts + length < now - 0.02) {
+                ++lateDropped;
+                behindUntil = (SteadyClock::now() + std::chrono::seconds(1)).time_since_epoch().count();
                 return;
             }
         }
@@ -1521,8 +1546,8 @@ void Player::setHidden(bool hidden) {
     if (session_) session_->hidden = hidden;
 }
 
-void Player::setClock(double seconds, double rate, bool moving) {
-    if (session_) session_->setClock(seconds, rate, moving);
+void Player::setClock(double seconds, double rate, bool moving, int serial) {
+    if (session_) session_->setClock(seconds, rate, moving, serial);
 }
 
 int Player::videoWidth() const { return session_ && session_->video.codec ? session_->layout.width : 0; }

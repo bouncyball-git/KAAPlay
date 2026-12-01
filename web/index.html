@@ -38,7 +38,7 @@
             <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd>Back / forward 10 s</dd>
             <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>One frame back / on (pauses)</dd>
             <dt><kbd>P</kbd> <kbd>N</kbd></dt><dd>Previous / next clip in the folder</dd>
-            <dt><kbd>-</kbd> <kbd>=</kbd> <kbd>Backspace</kbd></dt><dd>Slower / faster / normal speed</dd>
+            <dt><kbd>-</kbd> <kbd>=</kbd> <kbd>Backspace</kbd></dt><dd>Slower / faster / normal speed (or the speed wheel)</dd>
             <dt><kbd>[</kbd> <kbd>]</kbd> <kbd>\</kbd></dt><dd>In point / out point (loops between) / clear</dd>
             <dt><kbd>R</kbd></dt><dd>Repeat the file</dd>
             <dt><kbd>A</kbd> <kbd>C</kbd></dt><dd>Next audio track / subtitles</dd>
@@ -84,7 +84,11 @@
             <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM14.5 12L6 18V6z"/></svg>
         </button>
         <span id="time"><span id="current">0:00</span><span class="sep"> / </span><span id="duration">0:00</span></span>
-        <span id="badges"><span id="speed-badge" class="badge" hidden></span><span id="loop-badge" class="badge" hidden>A–B</span><span id="repeat-badge" class="badge" hidden>Repeat</span></span>
+        <div class="speed" role="group" aria-label="Playback speed">
+            <button type="button" id="speed-value" title="Playback speed (click: back to 1×)">1×</button>
+            <canvas id="speed-wheel" title="Playback speed, ¼× to 4×: drag it (Ctrl: finer), or scroll: 1× steps above 1×, ¼ below (Ctrl: ¼ above, 0.1 below); double-click: 1×"></canvas>
+        </div>
+        <span id="badges"><span id="loop-badge" class="badge" hidden>A–B</span><span id="repeat-badge" class="badge" hidden>Repeat</span></span>
         <span class="spacer"></span>
         <div class="volume">
             <button type="button" id="mute" class="icon" title="Mute (M)" aria-label="Mute">
