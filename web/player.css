@@ -202,12 +202,12 @@ body.fullscreen #fullscreen .i-exit { display: block; }
     margin: 0 4px 0 2px;
 }
 .meter { display: block; width: 140px; height: 3px; }
-/* The fader in dB on the meters' scale: 0 dB right under the meters' 0 dB (24 of their 27 dots),
+/* The fader in dB on the meters' scale: 0 dB right under the meters' 0 dB (24 of their 30 dots),
    marked by a small line the knob covers there. */
 .fader { position: relative; width: 140px; height: 9px; display: flex; align-items: center; }
 .fader .zero {
     position: absolute;
-    left: calc(100% * 24 / 27);
+    left: calc(100% * 24 / 30);
     top: 0;
     bottom: 0;
     width: 1px;
@@ -478,8 +478,8 @@ button.icon svg .line {
     stroke-linejoin: round;
 }
 button.icon svg .line.thin { stroke-width: 2; }
-#mark-in.set, #mark-out.set { color: #ffd60a; }   /* the marks' colour on the seek bar */
-#clear-range { color: #ffd60a; }
+#mark-in.set, #mark-out.set { color: var(--accent); }   /* set: the progress bar's blue */
+#clear-range { color: var(--accent); }
 #clear-range[hidden] { display: none; }
 button.icon.toggle[aria-pressed="true"] { color: var(--accent); background: rgba(76, 141, 255, 0.18); }
 #repeat { margin-left: 8px; }

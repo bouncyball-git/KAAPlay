@@ -88,6 +88,8 @@ void BlendOver(uint8_t* under, const uint8_t* over, int width, int height) {
     }
 }
 
+constexpr int kMinWidth = 1100;  // logical pixels: the controls' row fits (see main)
+
 bool WriteFile(const std::string& path, const void* data, size_t size, std::string& error) {
     std::ofstream out(fs::u8path(path), std::ios::binary | std::ios::trunc);
     if (out) out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
@@ -137,8 +139,12 @@ int main() {
     options.title = "KAAPlay";
     options.width = 1280;
     options.height = 720;
-    options.minWidth = 480;
+    // As narrow as the controls' row allows: its buttons, the timecode, the speed and the volume
+    // with their meters (1059 px), and some room either side of the speed (the self-test checks it).
+    options.minWidth = kMinWidth;
     options.minHeight = 270;
+    // The page area keeps the video's shape while the window is resized (fitWindow sets it).
+    options.keepAspectRatio = true;
     options.backgroundColor = "#000000";
     options.titleBar = uniapi::TitleBar::Dark;
     options.rememberPlacement = "main";
@@ -185,6 +191,7 @@ int main() {
         player.configure(caps.value("sampleRate", 48000), caps.value("norm16", false));
         return json{{"version", KAAPLAY_VERSION},
                     {"hwdec", playerOptions.hwdec},
+                    {"minWidth", kMinWidth},
                     {"native", player.nativeVideo()},  // "": the page draws every picture
                     {"mute", mute || !selftest.empty()},  // the self-test is always silent
                     {"selftest", selftestInfo}};
@@ -248,6 +255,50 @@ int main() {
     app.on("clock", [&](const json& c) {
         player.setClock(c.value("t", 0.0), c.value("rate", 1.0), c.value("moving", false), c.value("s", 0));
     });
+    // The window fitted to the video's shape (aspect: width / height, the pixels' own included): its
+    // page area as wide as now (narrower where that would be too tall for the screen), and kept on
+    // its screen; resizing keeps that shape. Not in full screen, maximised or minimised.
+    app.expose("fitWindow", [&](double aspect) {
+        if (!(aspect > 0.1 && aspect < 10) || app.fullscreen() || app.maximized() || app.minimized()) return false;
+        const uniapi::Size now = app.size();
+        if (now.width <= 0 || now.height <= 0) return false;
+        double maxWidth = 1e9, maxHeight = 1e9;
+        const uniapi::Screen* screen = nullptr;
+        const std::vector<uniapi::Screen> screens = app.screens();
+        for (const uniapi::Screen& s : screens) {
+            if (s.current) screen = &s;
+        }
+        if (screen) {  // the whole screen: leave room for the taskbar and the title bar
+            maxWidth = screen->width * 0.9;
+            maxHeight = screen->height * 0.85;
+        }
+        double width = now.width;
+        double height = width / aspect;
+        if (height > maxHeight) {
+            height = maxHeight;
+            width = height * aspect;
+        }
+        if (width > maxWidth) {
+            width = maxWidth;
+            height = width / aspect;
+        }
+        if (width < kMinWidth) {  // too tall a video for the controls' row: bars beside it
+            width = kMinWidth;
+            height = std::min(maxHeight, width / aspect);
+        }
+        const int w = static_cast<int>(std::lround(width));
+        const int h = static_cast<int>(std::lround(height));
+        app.setSize(w, h);  // (also when it is that size already: the shape resizing keeps)
+        if (const auto at = app.position(); at && screen) {
+            // Back onto its screen if it now reaches past its right or bottom edge.
+            const int right = screen->x + screen->width, bottom = screen->y + static_cast<int>(screen->height * 0.95);
+            const int x = std::max(screen->x, std::min(at->x, right - w - 16));
+            const int y = std::max(screen->y, std::min(at->y, bottom - h - 40));
+            if (x != at->x || y != at->y) app.setPosition(x, y);
+        }
+        return true;
+    });
+
     app.expose("fullscreen", [&](const json& args, const uniapi::Reply& reply) {
         const bool on = args.size() > 0 && args[0].is_boolean() ? args[0].get<bool>() : !app.fullscreen();
         app.setFullscreen(on);

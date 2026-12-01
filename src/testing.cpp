@@ -434,6 +434,12 @@ json MakeClips(const std::string& folder) {
         clips["pq"] = at("pq.mkv");
     }
     {
+        ClipWriter clip(at("four3.mkv"));  // another shape: the window fits it
+        clip.addVideo({"ffv1", AV_PIX_FMT_YUV420P, 480, 360, 25});
+        clip.write();
+        clips["four3"] = at("four3.mkv");
+    }
+    {
         ClipWriter clip(at("tone.flac"));
         clip.addAudio({"flac", AV_SAMPLE_FMT_S16, 44100, 1, 3.0});
         clip.write();

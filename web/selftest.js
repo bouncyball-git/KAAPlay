@@ -675,11 +675,11 @@ export async function runSelfTest(k, config) {
     });
 
     await step('previous and next clip in the folder', async () => {
-        // The clips folder in natural order: broken.mkv, main.mkv, odd.mkv, prores.mov, ten.mkv, tone.flac
+        // The clips folder in natural order: broken.mkv, four3.mkv, main.mkv, odd.mkv, pq.mkv, prores.mov, ten.mkv, tone.flac
         await open('main');
         await waitFor(() => k.neighbours.next !== null, 2000, 'the neighbours');
         const atMain = { ...k.neighbours };
-        check(atMain.previous === 'broken.mkv' && atMain.next === 'odd.mkv', 'main.mkv\'s neighbours', atMain);
+        check(atMain.previous === 'four3.mkv' && atMain.next === 'odd.mkv', 'main.mkv\'s neighbours', atMain);
         const token = state.info.token;
         document.getElementById('next-clip').click();
         await waitFor(() => state.info && state.info.token !== token && state.info.name === 'odd.mkv', 6000, 'odd.mkv');
@@ -721,7 +721,7 @@ export async function runSelfTest(k, config) {
         return { sync, refresh };
     });
 
-    await step('controls: |< [ < play > ] >| repeat, the timecode, the speed centred; the fader between its meters, 0 dB under theirs', async () => {
+    await step('controls: |< [ < play > ] >| repeat, the timecode, clear, the speed centred; the fader between its meters, 0 dB under theirs', async () => {
         await open('main');
         await pause();
         await seekExact(5.2);  // frame 130 at 25 fps
@@ -750,19 +750,47 @@ export async function runSelfTest(k, config) {
         check(repeat.left >= next.right && time.left > repeat.right && speed.left > time.right, 'after >|: repeat, then the time, then the speed', layout);
         const gapCentre = (time.right + mute.left) / 2;
         check(Math.abs((speed.left + speed.right) / 2 - gapCentre) < 2, 'the speed centred between the time and the mute button', { ...layout, gapCentre });
+        // With a range set, its clear button right after the timecode, the speed centred after it.
+        k.setLoopPoint('in', 1);
+        await sleep(30);
+        const clear = box('clear-range');
+        const speedWithClear = document.querySelector('#controls .speed').getBoundingClientRect();
+        const clearGap = (clear.right + box('mute').left) / 2;
+        k.clearLoop();
+        check(clear.width > 0 && clear.left >= box('time').right - 1 && speedWithClear.left > clear.right &&
+              Math.abs((speedWithClear.left + speedWithClear.right) / 2 - clearGap) < 2,
+              'the clear button after the timecode, the speed centred after it', { clear: [clear.left, clear.right], time: box('time').right, speed: [speedWithClear.left, speedWithClear.right] });
         check(wheel.height <= 9.5, 'the speed wheel is slim', layout);
+        // The window's narrowest (C++'s minWidth) still holds the whole row, the clear button too.
+        k.setLoopPoint('in', 1);
+        await sleep(30);
+        const row = document.querySelector('#controls .row');
+        const rowStyle = getComputedStyle(row);
+        const bar = getComputedStyle(document.getElementById('controls'));
+        let needed = parseFloat(rowStyle.paddingLeft) + parseFloat(rowStyle.paddingRight) +
+                     parseFloat(bar.paddingLeft) + parseFloat(bar.paddingRight);
+        let parts = 0;
+        for (const c of row.children) {
+            if (c.classList.contains('spacer') || c.hidden) continue;
+            const s = getComputedStyle(c);
+            needed += c.getBoundingClientRect().width + parseFloat(s.marginLeft) + parseFloat(s.marginRight);
+            parts++;
+        }
+        needed += (parseFloat(rowStyle.columnGap) || 0) * (parts - 1);
+        k.clearLoop();
+        check(needed <= state.config.minWidth, 'the narrowest window holds the controls', { needed: Math.ceil(needed), minWidth: state.config.minWidth });
         const order = [...document.querySelectorAll('#controls .row > button, #controls .row > .volume')].map((e) => e.id || e.className);
         check(order.slice(0, 8).join() === 'previous-clip,mark-in,frame-back,play,frame-forward,mark-out,next-clip,repeat',
               'the transport |< [ < play > ] >| and repeat', order);
-        // The knob at 0 dB: its centre right under the meters' 0 dB (after 24 of their 27 dots: between
-        // the 3rd and the 4th from the right).
+        // The knob at 0 dB: its centre right under the meters' 0 dB (after 24 of their 30 dots: under
+        // the last six).
         const input = document.getElementById('volume');
         const saved = { volume: state.volume, muted: state.muted };
         input.value = '0';
         input.dispatchEvent(new Event('input', { bubbles: true }));
         const fraction = (0 - Number(input.min)) / (Number(input.max) - Number(input.min));
         const knob = slider.left + 4.5 + fraction * (slider.width - 9);
-        const zeroDb = left.left + (left.width * 24) / 27;
+        const zeroDb = left.left + (left.width * 24) / 30;
         const mark = document.querySelector('.fader .zero').getBoundingClientRect();
         check(Math.abs(knob - zeroDb) < 1 && Math.abs(mark.left + mark.width / 2 - zeroDb) < 1,
               'the knob at 0 dB and the 0 dB mark sit under the 0 dB of the meters', { knob, zeroDb, mark: mark.left });
@@ -794,6 +822,20 @@ export async function runSelfTest(k, config) {
         check(at0 > 0.01, 'the meters see the sound (the self-test is muted after them)', { at0 });
         check(Math.abs(ratio - 0.251) < 0.08, '-12 dB on the fader: a quarter of the level on the meters', { at0, atMinus12, ratio });
         return { at0: round(at0, 3), atMinus12: round(atMinus12, 3), ratio };
+    });
+
+    await step('the window fits the shape of the video', async () => {
+        const shape = () => round(window.innerWidth / window.innerHeight, 3);
+        const settle = () => sleep(400);
+        await open('four3');
+        await settle();
+        const four3 = shape();
+        await open('main');
+        await settle();
+        const wide = shape();
+        check(Math.abs(four3 - 4 / 3) < 0.02, 'a 4:3 video: the page area 4:3', { four3 });
+        check(Math.abs(wide - 16 / 9) < 0.02, 'then a 16:9 one: 16:9', { wide });
+        return { four3, wide, size: [window.innerWidth, window.innerHeight] };
     });
 
     await step('a file that isn\'t media', async () => {

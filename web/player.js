@@ -241,6 +241,7 @@ function showFrame(frame) {
         state.aspect = frame.meta.aspect;
         layout();
     }
+    fitWindow();
     host.renderer.draw();
     state.drawnSerial = frame.meta.s;
     state.lastPts = frame.pts;
@@ -808,16 +809,16 @@ async function toggleFullscreen(on) {
     document.body.classList.toggle('fullscreen', state.fullscreen);
 }
 
-// The meters' scale: 27 dots across the width, 3 dB each, from -72 dB; 0 dB after the 24th (between
-// the 3rd and 4th from the right), then three above it (hot to +3 dB, hot to +6 dB, clip). The
-// fader (dB) lies on the same scale: its knob's centre at a level's place there, so 0 dB sits
-// right under the meters' 0 dB, and it goes up to about +6 dB.
-const METER_DOTS = 27;
+// The meters' scale: 30 dots across the width, 1.5 dB each, from -36 dB; 0 dB after the 24th, under
+// the last six (five hot, then the clip dot). The fader (dB) lies on the same scale: its knob's
+// centre at a level's place there, so 0 dB sits right under the meters' 0 dB, and it goes up to
+// about +9 dB.
+const METER_DOTS = 30;
 const METER_ZERO = 24;  // dots under 0 dB
-const METER_FLOOR = -METER_ZERO * 3;
-const METER_STEP = 3;
+const METER_STEP = 1.5;  // dB a dot
+const METER_FLOOR = -METER_ZERO * METER_STEP;
 const VOLUME_STEP = 1.5;  // dB a key press or wheel step
-let volumeLimits = { min: -69, max: 6 };  // dB at the slider's ends (where its knob's centre can go)
+let volumeLimits = { min: -35, max: 8.5 };  // dB at the slider's ends (where its knob's centre can go)
 
 function placeFader() {
     const slider = $('volume');
@@ -934,6 +935,17 @@ function timecode(seconds) {
     return `${hms(Math.floor(ms / 1000))}.${String(ms % 1000).padStart(3, '0')}`;
 }
 
+// The window fitted to the video's shape (src/main.cpp: fitWindow), once for each file and shape:
+// so there are no bars beside or above the picture. Resizing then keeps that shape.
+let fittedTo = '';
+function fitWindow() {
+    if (!state.info || !hasVideo()) return;
+    const key = `${state.info.token}:${state.aspect.toFixed(4)}`;
+    if (key === fittedTo) return;
+    fittedTo = key;
+    app.native.fitWindow(state.aspect).catch(() => {});
+}
+
 function updateTime() {
     if (!state.info) return;
     const t = seekBar.dragging ? seekBar.time : currentTime();
@@ -971,10 +983,11 @@ function toast(text, isError = false, ms = 0) {
     toastTimer = setTimeout(() => { element.hidden = true; }, ms || (isError ? 6000 : 1500));
 }
 
-// Each channel a row of METER_DOTS dots on the fader's scale, its level after the volume: 3 dB a dot
-// from -72 dB, green, the three under 0 dB yellow to orange; over 0 dB (the volume above 0 dB can
-// take it there) two hot dots (0 to +3 dB, +3 to +6 dB) while the level is there, and the clip
-// dot, lit by any sample over full scale and held a moment. The peak is held a moment too, as a white dot. The left channel
+// Each channel a row of METER_DOTS dots on the fader's scale, its level after the volume: 1.5 dB a
+// dot from -36 dB; green up to -9 dB, then two dots each yellow (-9 to -6), amber (-6 to -3) and
+// orange (-3 to 0); over 0 dB (the volume above 0 dB can take it there) five hot dots, lit as far
+// as the level reaches (to +7.5 dB), and the last, the clip dot, lit by any sample over full scale
+// and held a moment. The peak is held a moment too, as a white dot. The left channel
 // above the fader, the right below.
 const METER_COLOURS = { green: '#4cd97b', '-9': '#ffd60a', '-6': '#ffb21f', '-3': '#ff8a1f', hot: '#ff4d2e', clip: '#ff1f1f' };
 const CLIP_HOLD_MS = 1500;
@@ -997,7 +1010,8 @@ function drawMeters() {
         const db = level > 0 ? 20 * Math.log10(level) : -Infinity;
         if (level > 1) meterClipped[channel] = now;
         // How many of the scale's dots (the 15 under 0 dB, then the two hot ones) the level lights.
-        const lit = Math.max(0, Math.min(METER_DOTS - 1, Math.ceil((db - METER_FLOOR) / METER_STEP)));
+        // (A level right on a dot's top edge, -6.000 dB, say, lights up to that edge and no further.)
+        const lit = Math.max(0, Math.min(METER_DOTS - 1, Math.ceil((db - METER_FLOOR) / METER_STEP - 0.01)));
         meterPeaks[channel] = Math.max(lit, meterPeaks[channel] - 0.05);
         const peakDot = Math.ceil(meterPeaks[channel]) - 1;
         const context = canvas.getContext('2d');
@@ -1009,8 +1023,9 @@ function drawMeters() {
             if (i === METER_DOTS - 1) {
                 if (now - meterClipped[channel] < CLIP_HOLD_MS) colour = METER_COLOURS.clip;
             } else if (i < lit) {
-                colour = i >= METER_ZERO ? METER_COLOURS.hot : i === METER_ZERO - 1 ? METER_COLOURS['-3']
-                    : i === METER_ZERO - 2 ? METER_COLOURS['-6'] : i === METER_ZERO - 3 ? METER_COLOURS['-9'] : METER_COLOURS.green;
+                const under = METER_ZERO - i;  // dots from 0 dB down: 1 and 2 are -3 dB's, 3 and 4 -6's, 5 and 6 -9's
+                colour = under <= 0 ? METER_COLOURS.hot : under <= 2 ? METER_COLOURS['-3'] : under <= 4 ? METER_COLOURS['-6']
+                    : under <= 6 ? METER_COLOURS['-9'] : METER_COLOURS.green;
             } else if (i === peakDot && i < METER_ZERO) {
                 colour = '#fff';
             }
