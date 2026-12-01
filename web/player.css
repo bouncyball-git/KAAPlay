@@ -55,7 +55,8 @@ body.empty #video, body.audio #video { visibility: hidden; }
 .center-card[hidden] { display: none; }
 body:not(.empty) #welcome { display: none; }
 
-.logo svg {
+.logo svg.emboss { width: 112px; height: 112px; }  /* the welcome snake: drawn as it is */
+.logo svg:not(.emboss) {
     width: 76px;
     height: 76px;
     fill: none;
@@ -63,7 +64,7 @@ body:not(.empty) #welcome { display: none; }
     stroke-width: 2.4;
     stroke-linejoin: round;
 }
-.logo svg path { fill: var(--accent); stroke: none; }
+.logo svg:not(.emboss) path { fill: var(--accent); stroke: none; }
 #audio-only .logo svg path { fill: none; stroke: var(--accent); }
 
 .center-card h1 { margin: 6px 0 0; font-size: 26px; font-weight: 600; letter-spacing: 0.2px; }

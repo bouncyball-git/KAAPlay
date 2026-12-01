@@ -12,7 +12,72 @@
 
     <section id="welcome" class="center-card">
         <div class="logo" aria-hidden="true">
-            <svg viewBox="0 0 48 48"><rect x="4" y="8" width="40" height="32" rx="7"/><path d="M20 17v14l12-7z"/></svg>
+            <!-- The snake: dark turquoise with a skin of scales, embossed, gold eyes with slit pupils and
+                 a dark red tongue out of its mouth (assets/kaaplay-snake-skin.svg) -->
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 544 544" class="emboss">
+              <defs>
+                <path id="body" d="M300.9 23.76C198 24.02 80.84 87.55 46.35 177 15.2 257.8 97.86 306.6 127.1 389.3c21.1 59.7-96.61 98.2-96.61 98.2H231.5s34.3-42.2 32.8-94.4c-2.8-99.1-134.7-126.8-127-198.8 6.8-64.2 164.6-128.97 213-86.3 24 21.2 16 85.5 16 85.5-24 3-34.5 8.2-48.7 17.9 21.1 51.8 17.3 105.3 19.8 158.4 19.5 13.9 43.4 16.1 69.5 12.9 19.3-50 44.7-95.4 74.6-137.5-5.1-14-12.3-22.6-29.9-35.3 0 0 18.2-97.6-24.9-140.43-32-31.89-77.3-45.83-125.8-45.71zM354.5 222.6l23.9 58.3s-27-6.9-32.2-17.6c-6.1-12.8 8.3-40.7 8.3-40.7zM448.1 237.8s4.2 31.1-5.8 41.1c-8.5 8.4-36.2 5.9-36.2 5.9zM349.1 338.1l16.1 23.3-16.4-3.2zM407.1 348.2l-6.3 19.1-16.6-2.3z"/>
+                <path id="tongue" d="M365.8 362.8L353.6 433l-36.7 34.7 12.4 13 29-27.4 13.6 34.9 16.8-6.6-17.5-45L383.8 364.8z"/>
+                <path id="eyes" d="M354.5 222.6l23.9 58.3s-27-6.9-32.2-17.6c-6.1-12.8 8.3-40.7 8.3-40.7zM448.1 237.8s4.2 31.1-5.8 41.1c-8.5 8.4-36.2 5.9-36.2 5.9z"/>
+                <clipPath id="eyes-clip"><use href="#eyes"/></clipPath>
+                <linearGradient id="skin" x1="0" y1="0" x2="0.35" y2="1">
+                  <stop offset="0" stop-color="#2e968e"/>
+                  <stop offset="0.55" stop-color="#10645f"/>
+                  <stop offset="1" stop-color="#063a38"/>
+                </linearGradient>
+                <linearGradient id="tongue-red" x1="0" y1="0" x2="0.6" y2="1">
+                  <stop offset="0" stop-color="#c8302c"/>
+                  <stop offset="1" stop-color="#6e0810"/>
+                </linearGradient>
+                <radialGradient id="eye-gold" cx="0.45" cy="0.4" r="0.7">
+                  <stop offset="0" stop-color="#fffbd6"/>
+                  <stop offset="0.4" stop-color="#ffd84a"/>
+                  <stop offset="1" stop-color="#e07b00"/>
+                </radialGradient>
+                <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.5"/></filter>
+                <!-- Scales: rows of half-round scales, each row half a scale along from the one above. -->
+                <pattern id="scales" patternUnits="userSpaceOnUse" width="20" height="16">
+                  <path d="M0 8 a10 8 0 0 0 20 0 M-10 16 a10 8 0 0 0 20 0 M10 16 a10 8 0 0 0 20 0"
+                        fill="none" stroke="#031f1e" stroke-opacity="0.5" stroke-width="1.7"/>
+                  <path d="M3 10 a7 5.5 0 0 0 14 0" fill="none" stroke="#ffffff" stroke-opacity="0.13" stroke-width="1.3"/>
+                </pattern>
+                <!-- Markings: dark diamonds edged lighter, in staggered rows. -->
+                <pattern id="marks" patternUnits="userSpaceOnUse" width="84" height="64">
+                  <path d="M42 8 L58 32 L42 56 L26 32 Z" fill="#031f1e" fill-opacity="0.38" stroke="#bff2ee" stroke-opacity="0.2" stroke-width="2"/>
+                  <path d="M0 -24 L16 0 L0 24 L-16 0 Z M84 -24 L100 0 L84 24 L68 0 Z M0 40 L16 64 L0 88 L-16 64 Z M84 40 L100 64 L84 88 L68 64 Z"
+                        fill="#031f1e" fill-opacity="0.38" stroke="#bff2ee" stroke-opacity="0.2" stroke-width="2"/>
+                </pattern>
+                <mask id="body-tl" maskUnits="userSpaceOnUse" x="-16" y="-16" width="544" height="544">
+                  <use href="#body" fill="#fff"/><use href="#body" fill="#000" transform="translate(7 7)"/>
+                </mask>
+                <mask id="body-br" maskUnits="userSpaceOnUse" x="-16" y="-16" width="544" height="544">
+                  <use href="#body" fill="#fff"/><use href="#body" fill="#000" transform="translate(-7 -7)"/>
+                </mask>
+                <mask id="tongue-tl" maskUnits="userSpaceOnUse" x="-16" y="-16" width="544" height="544">
+                  <use href="#tongue" fill="#fff"/><use href="#tongue" fill="#000" transform="translate(7 7)"/>
+                </mask>
+                <mask id="tongue-br" maskUnits="userSpaceOnUse" x="-16" y="-16" width="544" height="544">
+                  <use href="#tongue" fill="#fff"/><use href="#tongue" fill="#000" transform="translate(-7 -7)"/>
+                </mask>
+              </defs>
+              <use href="#tongue" fill="url(#tongue-red)"/>
+              <use href="#tongue" fill="#fff" fill-opacity="0.3" mask="url(#tongue-tl)"/>
+              <use href="#tongue" fill="#000" fill-opacity="0.35" mask="url(#tongue-br)"/>
+              <use href="#body" fill="url(#skin)"/>
+              <use href="#body" fill="url(#marks)"/>
+              <use href="#body" fill="url(#scales)"/>
+              <use href="#body" fill="#fff" fill-opacity="0.38" mask="url(#body-tl)"/>
+              <use href="#body" fill="#000" fill-opacity="0.5" mask="url(#body-br)"/>
+              <!-- The eyes: gold, a dark slit pupil each (kept inside the eye), a white glint, a faint glow. -->
+              <use href="#eyes" fill="#ffc83a" fill-opacity="0.45" filter="url(#glow)"/>
+              <use href="#eyes" fill="url(#eye-gold)"/>
+              <g clip-path="url(#eyes-clip)" fill="#1c0b00">
+                <ellipse cx="361" cy="256" rx="3.6" ry="15" transform="rotate(-18 361 256)"/>
+                <ellipse cx="428" cy="266" rx="3.6" ry="13" transform="rotate(22 428 266)"/>
+              </g>
+              <circle cx="357" cy="246" r="3.6" fill="#fff"/>
+              <circle cx="433" cy="258" r="3.4" fill="#fff"/>
+            </svg>
         </div>
         <h1>KAAPlay</h1>
         <p>Drop a video or audio file here, or</p>
