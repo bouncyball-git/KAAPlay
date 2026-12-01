@@ -179,8 +179,11 @@ body.fullscreen #fullscreen .i-exit { display: block; }
 
 #info.on { color: var(--accent); }
 
+/* The timecode, as MLVRaw Lab's: HH:MM:SS:FF (HH:MM:SS.mmm without pictures). */
 #time {
-    margin-left: 10px;
+    margin-left: 12px;
+    font: 600 13px/1 "Cascadia Mono", "SF Mono", ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    letter-spacing: 0.02em;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
@@ -195,16 +198,16 @@ body.fullscreen #fullscreen .i-exit { display: block; }
     display: flex;
     flex-direction: column;
     gap: 4px;
-    width: 92px;
+    width: 140px;
     margin: 0 4px 0 2px;
 }
-.meter { display: block; width: 92px; height: 3px; }
-/* The fader in dB on the meters' scale: 0 dB right under the meters' 0 dB (16 of their 18 dots),
+.meter { display: block; width: 140px; height: 3px; }
+/* The fader in dB on the meters' scale: 0 dB right under the meters' 0 dB (24 of their 27 dots),
    marked by a small line the knob covers there. */
-.fader { position: relative; width: 92px; height: 9px; display: flex; align-items: center; }
+.fader { position: relative; width: 140px; height: 9px; display: flex; align-items: center; }
 .fader .zero {
     position: absolute;
-    left: calc(100% * 16 / 18);
+    left: calc(100% * 24 / 27);
     top: 0;
     bottom: 0;
     width: 1px;
@@ -215,7 +218,7 @@ body.fullscreen #fullscreen .i-exit { display: block; }
 #volume {
     position: relative;  /* over the 0 dB mark: its knob covers it there */
     z-index: 1;
-    width: 92px;
+    width: 140px;
     height: 4px;
     margin: 0;
     appearance: none;
@@ -435,7 +438,7 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
     align-items: stretch;
     gap: 2px;
     width: 76px;
-    margin: -4px 0 -4px 14px;
+    margin: -4px 12px;  /* centred between the time and the mute button (a spacer either side) */
 }
 #speed-value {
     height: 15px;

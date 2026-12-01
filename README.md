@@ -112,11 +112,13 @@ point is set, then painted in the seek bar in a light shade of the progress's bl
 alone, from it to the end; with the out point, from in to out. The progress (solid blue) then
 shows only inside the range, from the in point to the playhead. A point never passes the other
 (it stops at it); Alt+click puts it back to the file's edge. After the transport: Repeat (pressed
-while on) and, while a range is set, Clear; then the playback speed, its value above a slim wheel
-as in MLVRaw Lab (¼× to 4×, the sound keeps its pitch): drag the wheel (Ctrl: finer; it snaps to
-1×), or scroll it (whole speeds above 1×, quarters below; Ctrl: quarters and tenths);
-double-click it or click the value for 1×; then the time. On the right, before the settings, the
-volume between its level meters: the left channel above it, the right below. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys:
+while on) and, while a range is set, Clear; then the timecode, as MLVRaw Lab's: HH:MM:SS:FF of the
+picture shown, and of the whole (HH:MM:SS.mmm for sound only). Centred between it and the mute
+button, the playback speed, its value above a slim wheel as in MLVRaw Lab (¼× to 4×, the sound
+keeps its pitch): drag the wheel (Ctrl: finer; it snaps to 1×), or scroll it (whole speeds
+above 1×, quarters below; Ctrl: quarters and tenths); double-click it or click the value for 1×.
+On the right, before the settings, the volume between its level meters: the left channel above
+it, the right below. The settings button (gear) has the audio and subtitle tracks and saving; its HELP heading (or **?**) shows the keys:
 
 | Key | |
 |---|---|
@@ -147,13 +149,13 @@ picture.
   mov_text) come as events ahead of their time and show as text over the picture; ASS styling is
   dropped. A track marked default or forced is chosen at the start. An exact seek first reads
   the subtitles of the 10 s before its target, so one that began earlier still shows.
-- **The volume and its meters** share one scale: 18 dots, 3 dB each from −48 dB, 0 dB after the
-  16th. The volume is in dB on it: its knob at 0 dB (the default) sits right under the meters'
-  0 dB, where a small mark is; to the left down to off, to the right up to about +3 dB of gain
-  (↑ ↓ and the wheel: 1.5 dB steps). The meters show the level after the volume (and before the
-  mute, so they move when muted too): green, the three dots under 0 dB yellow to orange; over
-  0 dB, the hot dot while the level is over, and the clip dot, lit by any sample over full scale
-  and held 1.5 s. The peak is held a moment as a white dot.
+- **The volume and its meters** share one scale: 27 dots, 3 dB each from −72 dB, 0 dB after the
+  24th (between the 3rd and 4th from the right). The volume is in dB on it: its knob at 0 dB
+  (the default) sits right under the meters' 0 dB, where a small mark is; to the left down to
+  off, to the right up to about +6 dB of gain (↑ ↓ and the wheel: 1.5 dB steps). The meters
+  show the level after the volume (and before the mute, so they move when muted too): green,
+  the three dots under 0 dB yellow to orange; over 0 dB, two hot dots (0 to +3 dB, +3 to +6 dB)
+  while the level is there, and the clip dot, lit by any sample over full scale and held 1.5 s. The peak is held a moment as a white dot.
 - **Hidden or minimised**: no pictures are converted or sent, and only reference pictures are
   decoded, kept level with the sound by the page's clock; the sound goes on.
 - **Falling behind** (heavy video, a speed above 1×): pictures whose time has passed are dropped

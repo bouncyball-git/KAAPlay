@@ -144,7 +144,7 @@ app.on('opened', (info) => {
     $('audio-details').textContent = info.audio
         ? `${info.audio.codec} · ${info.audio.sampleRate / 1000} kHz · ${info.audio.channels} ch` : '';
     $('title').textContent = info.name;
-    $('duration').textContent = formatTime(info.duration);
+    $('duration').textContent = timecode(info.duration);
     $('seek').classList.toggle('disabled', !(info.duration > 0 && info.seekable));
     $('seek').setAttribute('aria-valuemax', String(Math.round(info.duration || 0)));
     layout();
@@ -808,14 +808,16 @@ async function toggleFullscreen(on) {
     document.body.classList.toggle('fullscreen', state.fullscreen);
 }
 
-// The meters' scale: 18 dots across the width, 3 dB each, from -48 dB; 0 dB after the 16th, then
-// two above it (hot, clip). The fader (dB) lies on the same scale: its knob's centre at a level's
-// place there, so 0 dB sits right under the meters' 0 dB.
-const METER_DOTS = 18;
-const METER_FLOOR = -48;
+// The meters' scale: 27 dots across the width, 3 dB each, from -72 dB; 0 dB after the 24th (between
+// the 3rd and 4th from the right), then three above it (hot to +3 dB, hot to +6 dB, clip). The
+// fader (dB) lies on the same scale: its knob's centre at a level's place there, so 0 dB sits
+// right under the meters' 0 dB, and it goes up to about +6 dB.
+const METER_DOTS = 27;
+const METER_ZERO = 24;  // dots under 0 dB
+const METER_FLOOR = -METER_ZERO * 3;
 const METER_STEP = 3;
 const VOLUME_STEP = 1.5;  // dB a key press or wheel step
-let volumeLimits = { min: -45, max: 3 };  // dB at the slider's ends (where its knob's centre can go)
+let volumeLimits = { min: -69, max: 6 };  // dB at the slider's ends (where its knob's centre can go)
 
 function placeFader() {
     const slider = $('volume');
@@ -915,10 +917,27 @@ function formatTime(seconds, fraction = false) {
 
 let shownTime = '';
 let shownProgress = -1;
+// A time as a timecode, as MLVRaw Lab shows it: HH:MM:SS:FF, FF the frame within its second at the
+// picture's rate rounded (the frame being the one shown at that time); without pictures
+// HH:MM:SS.mmm.
+function timecode(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+    const p = (v) => String(v).padStart(2, '0');
+    const hms = (total) => `${p(Math.floor(total / 3600))}:${p(Math.floor(total / 60) % 60)}:${p(total % 60)}`;
+    const fps = state.info && state.info.video ? state.info.video.fps : 0;
+    if (fps > 0) {
+        const base = Math.max(1, Math.round(fps));
+        const frame = Math.floor(seconds * fps + 1e-4);
+        return `${hms(Math.floor(frame / base))}:${p(frame % base)}`;
+    }
+    const ms = Math.floor(seconds * 1000 + 1e-6);
+    return `${hms(Math.floor(ms / 1000))}.${String(ms % 1000).padStart(3, '0')}`;
+}
+
 function updateTime() {
     if (!state.info) return;
     const t = seekBar.dragging ? seekBar.time : currentTime();
-    const text = formatTime(t, state.stepped);
+    const text = timecode(t);
     if (text !== shownTime) {
         shownTime = text;
         $('current').textContent = text;
@@ -953,9 +972,9 @@ function toast(text, isError = false, ms = 0) {
 }
 
 // Each channel a row of METER_DOTS dots on the fader's scale, its level after the volume: 3 dB a dot
-// from -48 dB, green, the three under 0 dB yellow to orange; over 0 dB (the volume above 0 dB can
-// take it there) the hot dot while the level is over, and the clip dot, lit by any sample over
-// full scale and held a moment. The peak is held a moment too, as a white dot. The left channel
+// from -72 dB, green, the three under 0 dB yellow to orange; over 0 dB (the volume above 0 dB can
+// take it there) two hot dots (0 to +3 dB, +3 to +6 dB) while the level is there, and the clip
+// dot, lit by any sample over full scale and held a moment. The peak is held a moment too, as a white dot. The left channel
 // above the fader, the right below.
 const METER_COLOURS = { green: '#4cd97b', '-9': '#ffd60a', '-6': '#ffb21f', '-3': '#ff8a1f', hot: '#ff4d2e', clip: '#ff1f1f' };
 const CLIP_HOLD_MS = 1500;
@@ -977,8 +996,8 @@ function drawMeters() {
         const level = levels[channel] || 0;
         const db = level > 0 ? 20 * Math.log10(level) : -Infinity;
         if (level > 1) meterClipped[channel] = now;
-        // How many of the scale's dots (the 16 under 0 dB, then hot) the level lights.
-        const lit = db > 0 ? 17 : Math.max(0, Math.min(16, Math.ceil((db - METER_FLOOR) / METER_STEP)));
+        // How many of the scale's dots (the 15 under 0 dB, then the two hot ones) the level lights.
+        const lit = Math.max(0, Math.min(METER_DOTS - 1, Math.ceil((db - METER_FLOOR) / METER_STEP)));
         meterPeaks[channel] = Math.max(lit, meterPeaks[channel] - 0.05);
         const peakDot = Math.ceil(meterPeaks[channel]) - 1;
         const context = canvas.getContext('2d');
@@ -987,12 +1006,12 @@ function drawMeters() {
         const pitch = width / METER_DOTS;
         for (let i = 0; i < METER_DOTS; i++) {
             let colour = 'rgba(255,255,255,0.18)';
-            if (i === 17) {
+            if (i === METER_DOTS - 1) {
                 if (now - meterClipped[channel] < CLIP_HOLD_MS) colour = METER_COLOURS.clip;
             } else if (i < lit) {
-                colour = i === 16 ? METER_COLOURS.hot : i === 15 ? METER_COLOURS['-3'] : i === 14 ? METER_COLOURS['-6']
-                    : i === 13 ? METER_COLOURS['-9'] : METER_COLOURS.green;
-            } else if (i === peakDot && i < 16) {
+                colour = i >= METER_ZERO ? METER_COLOURS.hot : i === METER_ZERO - 1 ? METER_COLOURS['-3']
+                    : i === METER_ZERO - 2 ? METER_COLOURS['-6'] : i === METER_ZERO - 3 ? METER_COLOURS['-9'] : METER_COLOURS.green;
+            } else if (i === peakDot && i < METER_ZERO) {
                 colour = '#fff';
             }
             context.fillStyle = colour;

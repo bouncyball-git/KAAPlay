@@ -93,11 +93,12 @@
         <button type="button" id="clear-range" class="icon" title="Clear the in and out points (\)" aria-label="Clear the in and out points" hidden>
             <svg viewBox="0 0 24 24"><path class="line" d="M7 5H4v14h3M17 5h3v14h-3"/><path class="line thin" d="M9.5 9.5l5 5M14.5 9.5l-5 5"/></svg>
         </button>
+        <span id="time"><span id="current">00:00:00:00</span><span class="sep"> / </span><span id="duration">00:00:00:00</span></span>
+        <span class="spacer"></span>
         <div class="speed" role="group" aria-label="Playback speed">
             <button type="button" id="speed-value" title="Playback speed (click: back to 1×)">1×</button>
             <canvas id="speed-wheel" title="Playback speed, ¼× to 4×: drag it (Ctrl: finer), or scroll: 1× steps above 1×, ¼ below (Ctrl: ¼ above, 0.1 below); double-click: 1×"></canvas>
         </div>
-        <span id="time"><span id="current">0:00</span><span class="sep"> / </span><span id="duration">0:00</span></span>
         <span class="spacer"></span>
         <div class="volume">
             <button type="button" id="mute" class="icon" title="Mute (M)" aria-label="Mute">
@@ -108,7 +109,7 @@
                 <canvas id="meter-left" class="meter" title="Level, left" aria-hidden="true"></canvas>
                 <div class="fader">
                     <span class="zero" aria-hidden="true"></span>
-                    <input type="range" id="volume" min="-45" max="3" step="0.5" value="0" aria-label="Volume (dB)" title="Volume (↑ ↓): 0 dB at the mark, up to +3 dB above it">
+                    <input type="range" id="volume" min="-42" max="6" step="0.5" value="0" aria-label="Volume (dB)" title="Volume (↑ ↓): 0 dB at the mark, up to +6 dB above it">
                 </div>
                 <canvas id="meter-right" class="meter" title="Level, right" aria-hidden="true"></canvas>
             </div>

@@ -721,7 +721,13 @@ export async function runSelfTest(k, config) {
         return { sync, refresh };
     });
 
-    await step('controls: |< [ < play > ] >| repeat, speed, time; the fader between its meters, 0 dB under theirs', async () => {
+    await step('controls: |< [ < play > ] >| repeat, the timecode, the speed centred; the fader between its meters, 0 dB under theirs', async () => {
+        await open('main');
+        await pause();
+        await seekExact(5.2);  // frame 130 at 25 fps
+        await sleep(50);
+        const shown = { current: document.getElementById('current').textContent, duration: document.getElementById('duration').textContent };
+        check(shown.current === '00:00:05:05' && /^00:00:0[78]:\d\d$/.test(shown.duration), 'the timecode HH:MM:SS:FF', shown);
         const box = (id) => document.getElementById(id).getBoundingClientRect();
         const left = box('meter-left');
         const right = box('meter-right');
@@ -729,33 +735,39 @@ export async function runSelfTest(k, config) {
         const menu = box('menu-button');
         const time = box('time');
         const wheel = box('speed-wheel');
+        const speed = document.querySelector('#controls .speed').getBoundingClientRect();
+        const mute = box('mute');
         const repeat = box('repeat');
         const next = box('next-clip');
         const layout = { left: [left.x, left.y, left.width, left.height], right: [right.x, right.y, right.width, right.height],
                          slider: [slider.x, slider.y, slider.width], menu: menu.x, time: [time.left, time.right],
-                         wheel: [wheel.left, wheel.right, wheel.height], repeat: repeat.left, next: next.right };
+                         wheel: [wheel.left, wheel.right, wheel.height], repeat: repeat.left, next: next.right,
+                         speed: [speed.left, speed.right], mute: mute.left };
         check(left.width > left.height * 10 && right.width > right.height * 10, 'the meters are rows of dots', layout);
         check(left.bottom <= slider.top + 1 && Math.abs(left.left - slider.left) < 2, 'the left meter sits above the slider', layout);
         check(right.top >= slider.bottom - 1 && Math.abs(right.left - slider.left) < 2, 'the right meter sits below it', layout);
         check(slider.right < menu.left && slider.left > time.right, 'between the time and the settings button', layout);
-        check(repeat.left >= next.right && wheel.left > repeat.right && time.left >= wheel.right, 'after >|: repeat, then the speed, then the time', layout);
+        check(repeat.left >= next.right && time.left > repeat.right && speed.left > time.right, 'after >|: repeat, then the time, then the speed', layout);
+        const gapCentre = (time.right + mute.left) / 2;
+        check(Math.abs((speed.left + speed.right) / 2 - gapCentre) < 2, 'the speed centred between the time and the mute button', { ...layout, gapCentre });
         check(wheel.height <= 9.5, 'the speed wheel is slim', layout);
         const order = [...document.querySelectorAll('#controls .row > button, #controls .row > .volume')].map((e) => e.id || e.className);
         check(order.slice(0, 8).join() === 'previous-clip,mark-in,frame-back,play,frame-forward,mark-out,next-clip,repeat',
               'the transport |< [ < play > ] >| and repeat', order);
-        // The knob at 0 dB: its centre right under the meters' 0 dB (after 16 of their 18 dots).
+        // The knob at 0 dB: its centre right under the meters' 0 dB (after 24 of their 27 dots: between
+        // the 3rd and the 4th from the right).
         const input = document.getElementById('volume');
         const saved = { volume: state.volume, muted: state.muted };
         input.value = '0';
         input.dispatchEvent(new Event('input', { bubbles: true }));
         const fraction = (0 - Number(input.min)) / (Number(input.max) - Number(input.min));
         const knob = slider.left + 4.5 + fraction * (slider.width - 9);
-        const zeroDb = left.left + (left.width * 16) / 18;
+        const zeroDb = left.left + (left.width * 24) / 27;
         const mark = document.querySelector('.fader .zero').getBoundingClientRect();
         check(Math.abs(knob - zeroDb) < 1 && Math.abs(mark.left + mark.width / 2 - zeroDb) < 1,
               'the knob at 0 dB and the 0 dB mark sit under the 0 dB of the meters', { knob, zeroDb, mark: mark.left });
         k.setVolume(saved.volume, saved.muted);
-        return { layout, order, knob: round(knob, 1), zeroDb: round(zeroDb, 1), max: round(Number(input.max), 2) };
+        return { shown, layout, order, knob: round(knob, 1), zeroDb: round(zeroDb, 1), max: round(Number(input.max), 2) };
     });
 
     await step('the meters follow the volume (after it, before the mute)', async () => {
