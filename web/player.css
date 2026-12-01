@@ -409,8 +409,12 @@ body:not(.idle):not(.empty) #subtitle { bottom: max(var(--subtitle-bottom, 40px)
     transform: translate(-50%, -50%);
     padding: 14px 20px 16px;
     max-width: min(560px, 92vw);
+    background: #17191e;  /* solid, as About's: a picture drawn natively under the page can't be blurred */
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
 }
-#keys h2 { margin: 0 0 10px; font-size: 15px; }
+#keys h2 { margin: 0 0 10px; padding-right: 36px; font-size: 15px; }
+#keys-close { position: absolute; top: 6px; right: 6px; }
+#keys-close:focus:not(:focus-visible) { outline: none; }
 #keys dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
 #keys dt { white-space: nowrap; }
 #keys dd { margin: 0; color: var(--muted); }

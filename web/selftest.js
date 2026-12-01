@@ -346,9 +346,25 @@ export async function runSelfTest(k, config) {
               'the menu has no speed, in and out, repeat or "Keys" item', { menuText });
         document.getElementById('menu-help').click();
         await sleep(50);
-        const keysShown = !document.getElementById('keys').hidden;
-        document.getElementById('keys').click();
+        const keys = document.getElementById('keys');
+        const keysShown = !keys.hidden;
         check(keysShown && document.getElementById('menu').hidden, 'clicking HELP opens the keys', { keysShown });
+        // As About: a click inside keeps it, one outside closes it, and so does Esc.
+        const press = (target) => target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        press(keys.querySelector('dl'));
+        keys.querySelector('dl').click();
+        const keptInside = !keys.hidden;
+        press(document.getElementById('stage'));
+        const closedOutside = keys.hidden;
+        menu.click();
+        await sleep(50);
+        document.getElementById('menu-help').click();
+        await sleep(50);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(30);
+        const closedByEsc = keys.hidden;
+        check(keptInside && closedOutside && closedByEsc, 'the keys close on a click outside or Esc, not inside',
+              { keptInside, closedOutside, closedByEsc });
         // About, below Help: the about box, over the player with nothing dimmed; Esc closes it.
         menu.click();
         await sleep(50);

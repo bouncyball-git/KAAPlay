@@ -1201,6 +1201,7 @@ function showAbout(on) {
 $('about-close').addEventListener('click', () => showAbout(false));
 document.addEventListener('pointerdown', (event) => {
     if (!$('about').hidden && !$('about').contains(event.target)) showAbout(false);
+    if (!$('keys').hidden && !$('keys').contains(event.target)) toggleKeys(false);
 }, true);
 
 function openMenu() {
@@ -1224,6 +1225,7 @@ document.addEventListener('pointerdown', (event) => {
     if (!$('menu').hidden && !event.target.closest('#menu, #menu-button')) closeMenu();
 });
 
+// The keys, as the about box: closed by its button, Esc, or a click outside it.
 function toggleKeys(on = $('keys').hidden) { $('keys').hidden = !on; }
 
 // --- Buttons, the picture, the keyboard --------------------------------------------------------
@@ -1259,7 +1261,7 @@ $('volume').addEventListener('dblclick', (event) => {
     toast(volumeText(0));
 });
 $('info').addEventListener('click', () => toggleStats());
-$('keys').addEventListener('click', () => toggleKeys(false));
+$('keys-close').addEventListener('click', () => toggleKeys(false));
 
 // A click on the picture plays or pauses; a double click toggles full screen instead.
 let clickTimer = 0;
