@@ -1,12 +1,12 @@
 #!/bin/sh
-# KAAPlay's AppImage: starts the program with what it carries (GTK 3, WebKitGTK 4.1, GStreamer,
-# FFmpeg; see packaging/appimage/make-appimage.sh), on the system's glibc, graphics drivers,
-# fonts and sound server.
+# KAAPlay's AppImage: starts the program with what it carries (GTK, WebKitGTK, GStreamer, FFmpeg;
+# see packaging/appimage/make-appimage.sh), on the system's glibc, graphics drivers, fonts and
+# sound server.
 here="$(dirname "$(readlink -f "$0")")"
 usr="$here/usr"
 
 # WebKitGTK starts its web and network processes from a folder compiled into it, which in the
-# AppImage reads "././/lib/x86_64-linux-gnu/webkit2gtk-4.1": relative to the working folder, which
+# AppImage reads "././/lib/x86_64-linux-gnu/@WEBKIT@": relative to the working folder, which
 # is therefore usr/ inside the AppImage. Files on the command line are made absolute first.
 for arg do
     shift
@@ -18,16 +18,16 @@ for arg do
 done
 
 # The libraries are found through their RUNPATH (inside the AppImage), not LD_LIBRARY_PATH, so the
-# programs KAAPlay starts (xdg-open) run on the system's own. One exception: libva, which must be
-# the system's (its drivers are built for it), is taken from the AppImage only where the system
-# has none, so that FFmpeg still loads (and decodes in software).
+# programs KAAPlay starts (xdg-open) run on the system's own. The exceptions are taken from the
+# AppImage only where the system has none: libva, which must be the system's (its drivers are
+# built for it; without it FFmpeg decodes in software), and the Vulkan loader (GTK 4's).
 has_lib() {
     for dir in /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu /usr/lib64 /lib64 /usr/lib /lib; do
         [ -e "$dir/$1" ] && return 0
     done
     return 1
 }
-if ! has_lib libva.so.2 || ! has_lib libva-drm.so.2; then
+if ! has_lib libva.so.2 || ! has_lib libva-drm.so.2 || ! has_lib libvulkan.so.1; then
     LD_LIBRARY_PATH="$usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export LD_LIBRARY_PATH
 fi
@@ -38,8 +38,8 @@ export GSETTINGS_SCHEMA_DIR="$usr/share/glib-2.0/schemas"
 export GDK_PIXBUF_MODULE_FILE="$usr/lib/gdk-pixbuf-2.0/loaders.cache"
 export GDK_PIXBUF_MODULEDIR="$usr/lib/gdk-pixbuf-2.0/loaders"
 export GIO_MODULE_DIR="$usr/lib/gio/modules"
-export GTK_PATH="$usr/lib/gtk-3.0"
-export GTK_IM_MODULE_FILE="$usr/lib/gtk-3.0/immodules.cache"
+export GTK_PATH="$usr/lib/gtk"
+export GTK_IM_MODULE_FILE="$usr/lib/gtk/immodules.cache"
 export GTK_USE_PORTAL=1
 unset GTK_MODULES GTK3_MODULES
 export XDG_DATA_DIRS="$usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
