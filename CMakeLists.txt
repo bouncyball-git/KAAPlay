@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KAAPlay VERSION 0.1.0 LANGUAGES C CXX)
+project(KAAPlay VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,7 +61,7 @@ endif()
 # --- The player ---------------------------------------------------------------------------
 find_package(Threads REQUIRED)
 
-# The self-test (KAAPlay --selftest=<folder>, build.ps1 -Debug test, build.sh --debug test): only
+# The self-test (kaaplay --selftest=<folder>, build.ps1 -Debug test, build.sh --debug test): only
 # in the debug build (ON). A release (OFF, the default) has none of it: not its C++ (KAAPLAY_TESTS),
 # nor its switches, and web/ is embedded without its "// #if TESTS" regions and "// #file TESTS"
 # files (cmake/strip_tests.cmake).
@@ -85,7 +85,8 @@ if(KAAPLAY_TESTS)
     target_compile_definitions(kaaplay PRIVATE KAAPLAY_TESTS)
 endif()
 target_link_libraries(kaaplay PRIVATE uniapi kaaplay_ffmpeg Threads::Threads)
-set_target_properties(kaaplay PROPERTIES OUTPUT_NAME KAAPlay RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# The program is kaaplay (kaaplay.exe); the app is called KAAPlay (window, menu entry, About).
+set_target_properties(kaaplay PROPERTIES OUTPUT_NAME kaaplay RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_compile_definitions(kaaplay PRIVATE KAAPLAY_VERSION="${PROJECT_VERSION}")
 if(MSVC)
     # A GUI app (no console window) that still starts at a portable main().
@@ -116,7 +117,9 @@ if(NOT KAAPLAY_TESTS)
     set(web_dir "${web_stage}")
 endif()
 if(KAAPLAY_EMBED_WEB)
-    uniapi_embed(kaaplay kaaplay_web "${web_dir}")
+    # player.js and the modules it imports as one script (esbuild); audio-worklet.js, which the
+    # AudioWorklet loads by its URL, stays a file of its own.
+    uniapi_embed(kaaplay kaaplay_web "${web_dir}" BUNDLE player.js)
     if(NOT KAAPLAY_TESTS)
         add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/uniapi_embed_kaaplay_web.cpp" APPEND
                            DEPENDS "${CMAKE_BINARY_DIR}/web-final.stamp")

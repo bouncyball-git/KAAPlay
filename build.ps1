@@ -7,7 +7,7 @@
     clean   deletes this build's folder
     build   configures (first time: downloads FFmpeg, uniapi, nlohmann/json, the WebView2 SDK) and
             builds
-    test    builds, then runs the self-test (KAAPlay --selftest, silent) into build\debug\selftest
+    test    builds, then runs the self-test (kaaplay --selftest, silent) into build\debug\selftest
             and prints its summary; fails if a step did. Debug build only.
     run     builds, then starts KAAPlay with the arguments after --
 
@@ -76,7 +76,7 @@ function Invoke-Test {
     $folder = Join-Path $BuildDir 'selftest'
     if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
     Step "Self-test (silent) into $folder"
-    $exe = Join-Path $BuildDir 'KAAPlay.exe'
+    $exe = Join-Path $BuildDir 'kaaplay.exe'
     $process = Start-Process -FilePath $exe -ArgumentList "--selftest=`"$folder`"" -PassThru -Wait
     $summary = Join-Path $folder 'summary.txt'
     if (Test-Path $summary) { Get-Content $summary | Write-Host } else { Write-Host 'No summary written.' -ForegroundColor Red }
@@ -91,7 +91,7 @@ foreach ($action in $Actions) {
         'run' {
             Invoke-Build
             Step "Run KAAPlay $runArgs"
-            & (Join-Path $BuildDir 'KAAPlay.exe') @runArgs
+            & (Join-Path $BuildDir 'kaaplay.exe') @runArgs
         }
         default { throw "unknown action: $action (clean, build, test, run)" }
     }

@@ -80,7 +80,7 @@ WebView2 Runtime (preinstalled on Windows 11).
 
 FFmpeg comes from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (LGPL, shared).
 To use another build, pass `-DFFMPEG_ROOT=<folder with include\, lib\, bin\>` to CMake. Its
-DLLs are copied next to `KAAPlay.exe`.
+DLLs are copied next to `kaaplay.exe`.
 
 ### macOS and Linux
 
@@ -99,9 +99,9 @@ output under the page and its HDR10 are Windows-only so far. Not tried on these 
 ## Using it
 
 ```
-KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
+kaaplay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
         [--profile=<folder>] [--devtools]
-KAAPlay --selftest=<folder> | --remote-debugging-port=9222     (the debug build only)
+kaaplay --selftest=<folder> | --remote-debugging-port=9222     (the debug build only)
 ```
 
 Files can also be dropped on the window or opened with **O**. The window remembers where it was,
@@ -185,7 +185,7 @@ build) lets tools drive the page over the DevTools protocol.
 
 ## Testing
 
-`.\build.ps1 -Debug test` (`./build.sh --debug test`) runs `KAAPlay --selftest=build/debug/selftest`
+`.\build.ps1 -Debug test` (`./build.sh --debug test`) runs `kaaplay --selftest=build/debug/selftest`
 in the debug build: the program writes its own test
 clips with FFmpeg's encoders (`src/testing.cpp`: MPEG-2 with B-frames, AAC, a DVD and a SubRip
 track; FFV1 10-bit; ProRes 4:2:2 10-bit; 641×361 4:4:4; FLAC; a broken file), then the page

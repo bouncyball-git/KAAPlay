@@ -5,7 +5,7 @@
 #
 #   clean   deletes this build's folder
 #   build   configures (first time: downloads uniapi, nlohmann/json) and builds
-#   test    builds, then runs the self-test (KAAPlay --selftest, silent: its window works by itself
+#   test    builds, then runs the self-test (kaaplay --selftest, silent: its window works by itself
 #           for a minute or two, leave it alone) into build/debug/selftest and prints its summary;
 #           fails if a step did. Debug build only.
 #   run     builds, then starts KAAPlay with the arguments after --
@@ -76,10 +76,10 @@ do_build() {
 
 # The program: a bundle where CMake made one (macOS), else the plain executable.
 program() {
-    if [ -x "$build_dir/KAAPlay.app/Contents/MacOS/KAAPlay" ]; then
-        echo "$build_dir/KAAPlay.app/Contents/MacOS/KAAPlay"
+    if [ -x "$build_dir/KAAPlay.app/Contents/MacOS/kaaplay" ]; then
+        echo "$build_dir/KAAPlay.app/Contents/MacOS/kaaplay"
     else
-        echo "$build_dir/KAAPlay"
+        echo "$build_dir/kaaplay"
     fi
 }
 

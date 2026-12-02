@@ -1,6 +1,6 @@
 // KAAPlay: a video player whose UI is a web page (uniapi) and whose decoding is FFmpeg's.
 //
-//   KAAPlay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
+//   kaaplay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
 //           [--profile=<folder>] [--devtools]
 //   --video  native (the default): pictures the GPU decoded are drawn under the page, natively
 //            (Windows); web: every picture is copied into the page and drawn with WebGL
