@@ -48,6 +48,8 @@ const state = {
     lastMeta: null,
     aspect: 16 / 9,
     wall: { pts: 0, at: 0, running: false },
+    soundOut: -1,            // the serial whose sound ran out before its pictures: the wall clock goes on
+    soundOutSince: 0,
     endingSince: 0,
     speed: 1,
     stepped: false,          // paused on a picture reached by stepping: time is its pts
@@ -213,10 +215,39 @@ app.ready.then(async () => {
 
 function clockNow() {
     if (state.stepped) return state.stepPts;
-    if (hasAudio()) return audio.time();  // null until the sound of this serial has started
+    if (hasAudio()) {
+        const t = audio.time();  // null until the sound of this serial has started
+        if (!soundRanOut(t)) return t;
+    }
     const wall = state.wall;
     return wall.running ? wall.pts + ((performance.now() - wall.at) / 1000) * state.speed : wall.pts;
 }
+
+// The sound stopped and pictures wait past it: its stream ends before the picture's (a phone's
+// clip, 0.1 s shorter, say), or the sound has a gap. Its clock would stand still there, the last
+// pictures never due, and the end (and repeat) never come; so from where the sound stopped the
+// wall clock goes on, until the sound moves again.
+function soundRanOut(t) {
+    if (state.soundOut === state.serial) {
+        if (!audio.moving()) return true;
+        state.soundOut = -1;  // the sound again: its clock
+    }
+    const next = state.frames[0];
+    if (t === null || state.paused || !audio.drained() || !next || next.pts <= t) {
+        state.soundOutSince = 0;
+        return false;
+    }
+    const now = performance.now();
+    if (!state.soundOutSince) state.soundOutSince = now;
+    if (now - state.soundOutSince < 100) return false;  // (not a moment's gap between chunks)
+    state.soundOut = state.serial;
+    state.soundOutSince = 0;
+    state.wall = { pts: t, at: now, running: true };
+    return true;
+}
+
+// The wall clock is time: no sound, or the sound ran out.
+const onWallClock = () => !hasAudio() || state.soundOut === state.serial;
 
 const isDetached = (bytes) => bytes.buffer.detached === true || (bytes.byteLength === 0 && bytes.buffer.byteLength === 0);
 // A native picture needs no bytes (its subtitle was copied out when it came).
@@ -362,7 +393,7 @@ setInterval(() => {
 // C++ decodes while hidden only as fast as this clock goes (src/player.cpp, waitForClock).
 setInterval(() => {
     if (!state.info) return;
-    const moving = !state.paused && (hasAudio() ? audio.moving() : state.wall.running);
+    const moving = !state.paused && (onWallClock() ? state.wall.running : audio.moving());
     app.emit('clock', { t: currentTime(), rate: state.speed, moving, s: state.serial });
 }, 250);
 document.addEventListener('visibilitychange', () => app.native.hidden(document.hidden).catch(() => {}));
@@ -388,7 +419,7 @@ function setPaused(paused) {
         state.stepped = false;
         seek(at, true);
     }
-    if (!hasAudio()) {
+    if (onWallClock()) {
         const pts = clockNow() ?? state.lastPts;
         state.wall = { pts, at: now, running: !paused && state.drawnSerial === state.serial };
     }
@@ -474,7 +505,7 @@ function applySpeed(now = true) {
     speedTurn = Math.min(Math.log2(SPEED_HIGHEST), Math.max(Math.log2(SPEED_LOWEST), speedTurn));
     const rate = Math.abs(speedTurn) < 0.04 ? 1 : Math.round(2 ** speedTurn * 100) / 100;
     if (rate !== state.speed) {
-        if (!hasAudio()) {  // the wall clock goes on from here at the new rate
+        if (onWallClock()) {  // the wall clock goes on from here at the new rate
             const at = clockNow() ?? state.lastPts;
             state.wall = { pts: at, at: performance.now(), running: state.wall.running };
         }

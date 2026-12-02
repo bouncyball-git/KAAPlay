@@ -582,7 +582,20 @@ export async function runSelfTest(k, config) {
         return { repeat: true };
     });
 
+    await step('the sound ends before the picture: the end comes, repeat goes round', async () => {
+        await open('shortsound');
+        check(state.info.audio && state.info.duration > 1.9, 'a 2 s picture with 1.5 s of sound', { duration: state.info.duration });
+        k.toggleRepeat();
+        k.setPaused(false);
+        await waitFor(() => k.currentTime() > 1.9, 4000, 'the pictures after the sound');
+        await waitFor(() => k.currentTime() < 1, 3000, 'repeat to go round');
+        k.toggleRepeat();
+        await waitFor(() => state.ended, 5000, 'the end, without repeat');
+        return { lastPts: state.lastPts };
+    });
+
     await step('end of file', async () => {
+        await open('main');
         await seekExact(7.5);
         k.setPaused(false);
         await waitFor(() => state.ended, 3000, 'the end');

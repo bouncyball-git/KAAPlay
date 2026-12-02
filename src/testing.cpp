@@ -271,6 +271,7 @@ private:
 
     // Sine tones (440 Hz on the left, 660 on the right), frame by frame up to `until` seconds.
     void writeSoundUntil(double until) {
+        until = std::min(until, audioSpec_.seconds);  // a sound shorter than the picture ends there
         const int frameSize = audio_->frame_size > 0 ? audio_->frame_size : 1024;
         const int total = static_cast<int>(std::lround(until * audioSpec_.rate));
         while (samplesWritten_ < total) {
@@ -438,6 +439,13 @@ json MakeClips(const std::string& folder) {
         clip.addVideo({"ffv1", AV_PIX_FMT_YUV420P, 480, 360, 25});
         clip.write();
         clips["four3"] = at("four3.mkv");
+    }
+    {
+        ClipWriter clip(at("shortsound.mkv"));  // the sound ends 0.5 s before the picture
+        clip.addVideo({"ffv1", AV_PIX_FMT_YUV420P, 320, 180, 50});
+        clip.addAudio({"aac", AV_SAMPLE_FMT_FLTP, 48000, 2, 1.5});
+        clip.write();
+        clips["shortsound"] = at("shortsound.mkv");
     }
     {
         ClipWriter clip(at("tone.flac"));
