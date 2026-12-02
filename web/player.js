@@ -1187,7 +1187,8 @@ function showAbout(on) {
             ['Video', c.native ? `drawn natively: ${c.native}` : 'drawn by the page'],
             ['Page', host.kind === 'webgl' ? 'WebGL2 (subtitles, pictures decoded in software)' : 'the CPU (no WebGL2)'],
             ['Decoding', `FFmpeg ${c.ffmpeg || '?'} (LGPL)${c.hwdec ? `, hardware: ${c.hwdec}` : ''}`],
-            ['Interface', `uniapi · ${engine.name || 'web engine'} ${engine.version || ''}`.trim()],
+            ['Interface', `uniapi · ${engine.name || 'web engine'} ${engine.version || ''}`.trim()
+                + (engine.variant ? ` (${engine.variant})` : '')],  // Linux: WebKitGTK's API, GTK 3 or 4
         ];
         const list = $('about-details');
         list.replaceChildren(...rows.flatMap(([term, text]) => [

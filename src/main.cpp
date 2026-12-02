@@ -197,7 +197,9 @@ int main() {
                     {"hwdec", playerOptions.hwdec},
                     {"minWidth", kMinWidth},
                     {"ffmpeg", av_version_info()},
-                    {"webEngine", {{"name", app.webEngine().name}, {"version", app.webEngine().version}}},
+                    {"webEngine", {{"name", app.webEngine().name},
+                                   {"version", app.webEngine().version},
+                                   {"variant", app.webEngine().variant}}},  // Linux: WebKitGTK's API and GTK
 #ifdef KAAPLAY_TESTS
                     {"build", "debug"},
 #else
