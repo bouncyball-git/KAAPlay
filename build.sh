@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds KAAPlay on macOS or Linux. Actions run in order; with none, it builds.
 #
-#   ./build.sh [clean] [build] [test] [run] [appimage] [--clean] [--debug] [--gtk=auto|4|3] [-- <arguments for KAAPlay>]
+#   ./build.sh [clean] [build] [test] [run] [--clean] [--debug] [--gtk=auto|4|3] [-- <arguments for KAAPlay>]
 #
 #   clean   deletes this build's folder
 #   build   configures (first time: downloads uniapi, nlohmann/json) and builds
@@ -9,15 +9,6 @@
 #           for a minute or two, leave it alone) into build/debug/selftest and prints its summary;
 #           fails if a step did. Debug build only.
 #   run     builds, then starts KAAPlay with the arguments after --
-#   appimage  Linux: the AppImage, build/appimage/KAAPlay-<version>-gtk<3|4>-x86_64.AppImage (with
-#           --debug: KAAPlay-<version>-debug-gtk<3|4>-x86_64.AppImage, which has the self-test),
-#           with an LGPL FFmpeg 8.1 inside it, built in a container (podman or docker;
-#           packaging/appimage/). --gtk chooses the WebKitGTK it carries:
-#             3 or auto  GTK 3 + WebKitGTK API 4.1, built on Ubuntu 22.04: for distros with glibc
-#                        2.35 or newer (2022 on)
-#             4          GTK 4 + WebKitGTK API 6.0, built on Ubuntu 24.04: glibc 2.39 or newer
-#                        (2024 on)
-#           The first one of each takes a while (the container's image, FFmpeg).
 #
 #   Without --debug: the release, in build/release. No self-test in it: none of its code, nor its
 #           switches (--selftest, --remote-debugging-port), and web/ embedded without its
@@ -49,8 +40,8 @@ while [ $# -gt 0 ]; do
         --debug) debug=1 ;;
         --clean|-clean) clean_first=1 ;;
         --gtk=*) gtk="${1#*=}" ;;
-        clean|build|test|run|appimage) actions+=("$1") ;;
-        *) echo "unknown argument: $1 (clean, build, test, run, appimage, --clean, --debug, --gtk=; KAAPlay's own after --)" >&2; exit 2 ;;
+        clean|build|test|run) actions+=("$1") ;;
+        *) echo "unknown argument: $1 (clean, build, test, run, --clean, --debug, --gtk=; KAAPlay's own after --)" >&2; exit 2 ;;
     esac
     shift
 done
@@ -110,29 +101,8 @@ do_test() {
     fi
 }
 
-# The AppImage, in a container (packaging/appimage/): its image is built once, then reused.
-do_appimage() {
-    local engine out="$root/build/appimage" user=() image_gtk=3 ubuntu=22.04
-    engine="$(command -v podman || command -v docker)" || {
-        echo "the AppImage is built in a container: install podman (or docker)" >&2; exit 1; }
-    # Rootless podman runs as the user already; docker's files would be root's.
-    [ "$(basename "$engine")" = docker ] && user=(--user "$(id -u):$(id -g)")
-    case "$gtk" in
-        auto|3) ;;
-        4) image_gtk=4 ubuntu=24.04 ;;
-        *) echo "--gtk=$gtk: 3 (or auto) or 4" >&2; exit 2 ;;
-    esac
-    mkdir -p "$out"
-    step "The AppImage's build environment (Ubuntu $ubuntu, GTK $image_gtk, FFmpeg $(sed -n 's/^ARG FFMPEG_VERSION=//p' "$root/packaging/appimage/Containerfile"))"
-    "$engine" build -t "kaaplay-appimage-gtk$image_gtk" --build-arg UBUNTU="$ubuntu" --build-arg GTK="$image_gtk" \
-        -f "$root/packaging/appimage/Containerfile" "$root/packaging/appimage"
-    "$engine" run --rm ${user[@]+"${user[@]}"} -v "$root:/src:ro" -v "$out:/out" "kaaplay-appimage-gtk$image_gtk" \
-        bash /src/packaging/appimage/make-appimage.sh "$(echo "$config" | tr '[:upper:]' '[:lower:]')"
-}
-
 for action in "${actions[@]}"; do
     case "$action" in
-        appimage) do_appimage ;;
         clean) step "Clean $build_dir"; rm -rf "$build_dir" ;;
         build) do_build ;;
         test) do_test ;;
