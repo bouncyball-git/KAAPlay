@@ -888,6 +888,78 @@ export async function runSelfTest(k, config) {
         return { four3, wide, size: [window.innerWidth, window.innerHeight] };
     });
 
+    await step('zoom: the wheel on the picture, right click fit / 1:1, a drag moves it', async () => {
+        await open('main');
+        await pause();
+        const stage = document.getElementById('stage');
+        const canvas = () => k.host.canvas;
+        const rect = () => canvas().getBoundingClientRect();
+        const scale = window.devicePixelRatio || 1;
+        const middle = (r) => ({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+        const wheel = (deltaY, point) => canvas().dispatchEvent(
+            new WheelEvent('wheel', { deltaY, ...point, bubbles: true, cancelable: true }));
+        const rightClick = (point) => canvas().dispatchEvent(
+            new MouseEvent('contextmenu', { ...point, button: 2, bubbles: true, cancelable: true }));
+        const size = (r) => ({ w: round(r.width, 1), h: round(r.height, 1), x: round(r.left, 1), y: round(r.top, 1) });
+        const room = { w: stage.clientWidth, h: stage.clientHeight };
+        const fitted = rect();
+        check(fitted.width <= room.w + 1 && fitted.height <= room.h + 1 && !stage.classList.contains('pannable'),
+              'a file opens fitted', { fitted: size(fitted), room });
+
+        const volume = state.volume;
+        wheel(-100, middle(fitted));
+        const notch = rect();
+        check(notch.height > fitted.height * 1.1, 'a notch up on the picture zooms in', { fitted: size(fitted), notch: size(notch) });
+        check(state.volume === volume, 'the wheel on the picture leaves the volume', { volume, now: state.volume });
+        wheel(100, middle(notch));
+        check(Math.abs(rect().height - fitted.height) < 1, 'a notch down: fitted again (it stops there)', { now: size(rect()) });
+
+        rightClick(middle(rect()));
+        const oneToOne = round(rect().height * scale, 1);
+        check(Math.abs(oneToOne - state.info.video.height) < 1.5, 'right click: 1:1 (a screen pixel a video pixel)',
+              { height: oneToOne, video: state.info.video.height, scale });
+        rightClick(middle(rect()));
+        check(Math.abs(rect().height - fitted.height) < 1, 'right click again: fitted', { now: size(rect()) });
+
+        for (let i = 0; i < 20 && rect().width < room.w * 2; i++) wheel(-100, middle(rect()));
+        const zoomed = rect();
+        check(stage.classList.contains('pannable') && zoomed.left < 0 && zoomed.top < 0 && zoomed.right > room.w,
+              'zoomed in: the picture over the whole window, the hand to move it', { zoomed: size(zoomed), room });
+        check(canvas().width <= state.info.video.width + 1, 'beyond 1:1 the canvas holds the video\'s own pixels, no more',
+              { canvas: canvas().width, video: state.info.video.width });
+        const wasPaused = state.paused;
+        const from = middle(zoomed);
+        const pointer = (type, dx, dy) => canvas().dispatchEvent(new PointerEvent(type,
+            { clientX: from.clientX + dx, clientY: from.clientY + dy, button: 0, pointerId: 1, bubbles: true }));
+        pointer('pointerdown', 0, 0);
+        pointer('pointermove', 30, 20);
+        pointer('pointermove', 60, 40);
+        pointer('pointerup', 60, 40);
+        canvas().dispatchEvent(new MouseEvent('click', { clientX: from.clientX + 60, clientY: from.clientY + 40, bubbles: true }));
+        const moved = rect();
+        check(Math.abs(moved.left - zoomed.left - 60) < 1 && Math.abs(moved.top - zoomed.top - 40) < 1,
+              'a drag moves the picture with the pointer', { zoomed: size(zoomed), moved: size(moved) });
+        await sleep(300);  // (a click plays or pauses after 220 ms)
+        check(state.paused === wasPaused, 'the drag is not a click: still paused', { paused: state.paused });
+
+        await open('main');
+        check(Math.abs(rect().height - fitted.height) < 1 && !stage.classList.contains('pannable'),
+              'a file opened again: fitted', { now: size(rect()) });
+        // Beside the picture (where the window leaves room), the wheel is the volume.
+        const beside = fitted.left > 4 ? { clientX: 2, clientY: room.h / 2 }
+                     : fitted.top > 4 ? { clientX: room.w / 2, clientY: 2 } : null;
+        let besideVolume = null;
+        if (beside) {
+            stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, ...beside, bubbles: true, cancelable: true }));
+            besideVolume = state.volume;
+            check(Math.abs(state.volume - (volume - 1.5)) < 0.01, 'beside the picture the wheel is the volume',
+                  { volume, now: state.volume });
+            k.setVolume(volume, state.muted);
+        }
+        return { fitted: size(fitted), notch: size(notch), oneToOne, zoomed: size(zoomed), moved: size(moved),
+                 besideVolume, room };
+    });
+
     await step('a file that isn\'t media', async () => {
         await open('main');
         let message = null;

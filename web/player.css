@@ -26,13 +26,22 @@ html, body {
     inset: 0;
     display: grid;
     place-items: center;
+    overflow: hidden;  /* a zoomed picture larger than the window */
 }
 
+/* Placed by layout() (player.js): fitted, or zoomed and panned. */
 #video {
     position: absolute;
+    justify-self: start;
+    align-self: start;
     display: block;
     background: #000;
 }
+/* Zoomed beyond 1:1: the video's own pixels, magnified as sharp squares. */
+#video.magnified { image-rendering: pixelated; }
+/* A picture larger than the window: dragged around with the hand. */
+#stage.pannable #video { cursor: grab; touch-action: none; }
+#stage.panning #video { cursor: grabbing; }
 
 /* Pictures drawn natively under the page (C++, --video=native): the page is see-through where
    the picture is; the window's own layer is black around it. */

@@ -135,7 +135,10 @@ it, the right below. The settings button (gear) has the audio and subtitle track
 | [ / ] / \ | in point / out point (plays round between them) / clear (or double-click [ or ]) |
 | R | repeat: at the end, play again from the start (or the in point) |
 | A / C | next audio track / next subtitles (and off) |
-| ↑ / ↓, mouse wheel | volume |
+| ↑ / ↓ | volume (the mouse wheel too, beside the picture) |
+| mouse wheel on the picture | zoom in / out around the pointer (2^¼ a notch), stopping at the fit and at 1:1 on the way past; up to 800 % |
+| right click on the picture | fit ↔ 1:1 (one video pixel per screen pixel), the clicked point staying under the pointer |
+| drag the picture | moves a picture larger than the window (the hand cursor) |
 | M | mute |
 | F, double click | full screen (Esc leaves it) |
 | 0–9 | jump to 0 %–90 % |
@@ -156,7 +159,7 @@ picture.
 - **The volume and its meters** share one scale: 30 dots, 1.5 dB each from −36 dB, 0 dB after the
   24th (under the last six). The volume is in dB on it: its knob at 0 dB (the default) sits right
   under the meters' 0 dB, where a small mark is; to the left down to off, to the right up to about
-  +9 dB of gain (↑ ↓ and the wheel: 1.5 dB steps; a double-click on the knob: back to 0 dB). The meters show the level after the volume (and
+  +9 dB of gain (↑ ↓ and the wheel beside the picture: 1.5 dB steps; a double-click on the knob: back to 0 dB). The meters show the level after the volume (and
   before the mute, so they move when muted too): green up to −9 dB, then two dots each yellow
   (−9 to −6), amber (−6 to −3) and orange (−3 to 0); over 0 dB, five hot dots as far as the level
   reaches, and the last, the clip dot, lit by any sample over full scale and held 1.5 s. The peak

@@ -25,6 +25,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -447,14 +448,30 @@ struct NativeVideo::Impl {
         return process(frame, output.Get(), rect, RECT{0, 0, width, height});
     }
 
-    // The video processor: `frame` into `destination` of `into` (whose whole is `whole`).
+    // The video processor: `frame` into `destination` of `into` (whose whole is `whole`). A zoomed
+    // picture reaches past the window: only what is inside it is drawn, from the part of the
+    // picture that falls there (the processor is given rectangles inside both).
     bool process(const AVFrame* frame, ID3D11VideoProcessorOutputView* into, const RECT& destination, const RECT& whole) {
         ID3D11VideoProcessorInputView* input = inputView(frame);
         if (!input) return false;
-        const RECT source{0, 0, frame->width, frame->height};
+        RECT shown{};
+        const auto nothing = [&] {  // nothing of it in the window (a window of no size): black
+            if (into == output.Get() && target) {
+                const float black[4] = {0, 0, 0, 1};
+                context->ClearRenderTargetView(target.Get(), black);
+            }
+            return true;
+        };
+        if (!IntersectRect(&shown, &destination, &whole)) return nothing();
+        const double sx = static_cast<double>(frame->width) / (destination.right - destination.left);
+        const double sy = static_cast<double>(frame->height) / (destination.bottom - destination.top);
+        const auto at = [](double v, int most) { return std::clamp(static_cast<int>(std::lround(v)), 0, most); };
+        RECT source{at((shown.left - destination.left) * sx, frame->width), at((shown.top - destination.top) * sy, frame->height),
+                    at((shown.right - destination.left) * sx, frame->width), at((shown.bottom - destination.top) * sy, frame->height)};
+        if (source.right <= source.left || source.bottom <= source.top) return nothing();  // less than a pixel of it
         ID3D11VideoProcessor* vp = processor.Get();
         videoContext->VideoProcessorSetStreamSourceRect(vp, 0, TRUE, &source);
-        videoContext->VideoProcessorSetStreamDestRect(vp, 0, TRUE, &destination);
+        videoContext->VideoProcessorSetStreamDestRect(vp, 0, TRUE, &shown);
         videoContext->VideoProcessorSetOutputTargetRect(vp, TRUE, &whole);
         if (videoContext1) {
             videoContext1->VideoProcessorSetStreamColorSpace1(vp, 0, InputColorSpace(frame));

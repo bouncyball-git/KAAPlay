@@ -137,6 +137,7 @@ app.on('opened', (info) => {
     host.renderer.clear();
     subtitles.reset(info.token);
     if (info.video) state.aspect = info.video.width / info.video.height;
+    if (!reopened) view.fit = true;  // (a file opened again with other tracks keeps its zoom)
     document.body.classList.remove('empty');
     document.body.classList.toggle('audio', !info.video);
     $('audio-only').hidden = !!info.video;
@@ -865,9 +866,28 @@ function refreshPicture() {
 
 // --- Layout and display ------------------------------------------------------------------------
 
-// Fits the picture into the window at its aspect ratio, drawn at the screen's own pixels; the
-// text subtitles sit in its lower part.
-function layout() {
+// How the picture is shown: fitted into the window, or zoomed. Zoomed, `zoom` is screen pixels per
+// video pixel (1: 1:1) and (cx, cy) the point of the picture (0..1 across it) at the window's
+// centre; panning moves that point, zooming keeps the one under the cursor where it is.
+const view = { fit: true, zoom: 1, cx: 0.5, cy: 0.5 };
+const ZOOM_MAX = 8;  // 800%, or 4× the fit where that is more
+const ZOOM_PIXELS_MAX = 32000;  // the picture's longer side on screen at most (Direct3D's viewport: 32767)
+
+// The video's height in its own pixels (rows): 1:1 shows each of them on one screen pixel.
+const videoRows = () => (state.info && state.info.video ? state.info.video.height : 0);
+
+// The zoom that fits the picture into the window (screen pixels per video pixel).
+function fitZoom() {
+    const stage = $('stage');
+    const rows = videoRows();
+    if (!rows) return 1;
+    const h = Math.min(stage.clientHeight, stage.clientWidth / state.aspect);
+    return (h * (window.devicePixelRatio || 1)) / rows;
+}
+
+// Where the picture goes in the stage (CSS pixels), fitted or zoomed. Zoomed, a picture larger than
+// the window stays over all of it (no black beside it on that side), and (cx, cy) follows.
+function placement() {
     const stage = $('stage');
     const width = stage.clientWidth;
     const height = stage.clientHeight;
@@ -877,23 +897,110 @@ function layout() {
         h = height;
         w = height * state.aspect;
     }
+    if (view.fit || !videoRows()) return { x: (width - w) / 2, y: (height - h) / 2, w, h, width, height };
+    h = (videoRows() * view.zoom) / (window.devicePixelRatio || 1);
+    w = h * state.aspect;
+    const place = (size, room, centre) => (size <= room ? (room - size) / 2
+                                                         : Math.min(0, Math.max(room - size, room / 2 - centre * size)));
+    const x = place(w, width, view.cx);
+    const y = place(h, height, view.cy);
+    view.cx = (width / 2 - x) / w;
+    view.cy = (height / 2 - y) / h;
+    return { x, y, w, h, width, height };
+}
+
+// Places the picture (fitted or zoomed), drawn at the screen's own pixels up to the video's own:
+// beyond 1:1 the canvas holds the video's pixels and is magnified, each one a sharp square. The
+// text subtitles sit in the lower part of what is seen of it.
+function layout() {
+    const stage = $('stage');
+    const { x, y, w, h, width, height } = placement();
     const canvas = host.canvas;
+    canvas.style.left = `${x}px`;
+    canvas.style.top = `${y}px`;
     canvas.style.width = `${w}px`;
     canvas.style.height = `${h}px`;
     const scale = window.devicePixelRatio || 1;
-    const pixelWidth = Math.max(1, Math.round(w * scale));
-    const pixelHeight = Math.max(1, Math.round(h * scale));
+    const rows = videoRows();
+    const magnified = rows > 0 && h * scale > rows + 0.5;
+    const pixels = magnified ? rows / (h * scale) : 1;  // canvas pixels per screen pixel
+    const pixelWidth = Math.max(1, Math.round(w * scale * pixels));
+    const pixelHeight = Math.max(1, Math.round(h * scale * pixels));
+    canvas.classList.toggle('magnified', magnified);
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
         canvas.width = pixelWidth;
         canvas.height = pixelHeight;
         host.renderer.draw();
     }
+    stage.classList.toggle('pannable', !view.fit && (w > width + 0.5 || h > height + 0.5));
     sendVideoRect();
-    const bottom = (height - h) / 2;
-    stage.style.setProperty('--subtitle-bottom', `${Math.round(bottom + h * 0.06)}px`);
-    stage.style.setProperty('--subtitle-size', `${Math.max(14, Math.round(h * 0.05))}px`);
+    const top = Math.max(0, y);
+    const seen = Math.min(height, y + h) - top;  // the picture's rows in the window
+    stage.style.setProperty('--subtitle-bottom', `${Math.round(height - (top + seen) + seen * 0.06)}px`);
+    stage.style.setProperty('--subtitle-size', `${Math.max(14, Math.round(seen * 0.05))}px`);
 }
 new ResizeObserver(layout).observe($('stage'));
+
+// Zooms to `zoom` (screen pixels per video pixel; null: fit), keeping the picture's point under
+// (clientX, clientY) there (default: the window's centre). Shows the new zoom.
+function setZoom(zoom, clientX, clientY) {
+    if (!hasVideo()) return;
+    const stage = $('stage').getBoundingClientRect();
+    const before = placement();
+    const px = clientX === undefined ? stage.width / 2 : clientX - stage.left;
+    const py = clientY === undefined ? stage.height / 2 : clientY - stage.top;
+    const u = (px - before.x) / before.w;  // the point under the cursor, across the picture
+    const v = (py - before.y) / before.h;
+    const fit = fitZoom();
+    view.fit = zoom === null || Math.abs(zoom - fit) < 1e-6;
+    if (!view.fit) {
+        view.zoom = Math.min(zoomMost(), zoom);
+        const h = (videoRows() * view.zoom) / (window.devicePixelRatio || 1);
+        const w = h * state.aspect;
+        view.cx = (stage.width / 2 - (px - u * w)) / w;
+        view.cy = (stage.height / 2 - (py - v * h)) / h;
+    }
+    layout();
+    toast(zoomText());
+}
+
+function zoomText() {
+    if (view.fit) return 'Fit';
+    const percent = Math.round(view.zoom * 100);
+    return percent === 100 ? '1:1' : `Zoom ${percent}%`;
+}
+
+// The most it zooms: 800% (or 4× the fit), the picture no more than ZOOM_PIXELS_MAX across.
+function zoomMost() {
+    const rows = videoRows();
+    return Math.min(Math.max(ZOOM_MAX, fitZoom() * 4), ZOOM_PIXELS_MAX / Math.max(rows, rows * state.aspect, 1));
+}
+
+// The current zoom, fitted or not.
+const currentZoom = () => (view.fit ? fitZoom() : view.zoom);
+
+// A wheel's notches on the picture: in and out by 2^(1/4) a notch (a touchpad's small deltas in
+// proportion), stopping at the fit and at 1:1 on the way past; never smaller than both.
+function zoomByWheel(event) {
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1);
+    const from = currentZoom();
+    let to = from * 2 ** (-pixels / 400);
+    const fit = fitZoom();
+    for (const stop of [1, fit]) {
+        if ((from < stop - 1e-6 && to > stop) || (from > stop + 1e-6 && to < stop)) to = stop;
+    }
+    const least = Math.min(1, fit);
+    if (to < least) to = least;
+    if (Math.abs(to - from) < 1e-9) return;
+    setZoom(Math.abs(to - fit) < 1e-6 ? null : to, event.clientX, event.clientY);
+}
+
+// The picture under (clientX, clientY), not the black beside it nor the controls over it.
+function onPicture(event) {
+    if (!hasVideo() || event.target.closest('button, input, .panel, #stats, #topbar, #controls')) return false;
+    const r = host.canvas.getBoundingClientRect();
+    return event.clientX >= r.left && event.clientX < r.right && event.clientY >= r.top && event.clientY < r.bottom;
+}
 
 // Where the native picture goes: the canvas, in the window's physical pixels.
 let lastVideoRect = '';
@@ -1262,9 +1369,12 @@ $('volume').addEventListener('dblclick', (event) => {
 });
 $('info').addEventListener('click', () => toggleStats());
 
-// A click on the picture plays or pauses; a double click toggles full screen instead.
+// A click on the picture plays or pauses; a double click toggles full screen instead. A drag that
+// panned the picture is neither.
 let clickTimer = 0;
+let panned = false;
 $('stage').addEventListener('click', (event) => {
+    if (panned) { panned = false; return; }
     if (event.target.closest('button, .panel') || !state.info) return;
     clearTimeout(clickTimer);
     clickTimer = setTimeout(togglePause, 220);
@@ -1274,11 +1384,65 @@ $('stage').addEventListener('dblclick', (event) => {
     clearTimeout(clickTimer);
     toggleFullscreen();
 });
+// The wheel on the picture zooms it, around the cursor; elsewhere (the black beside it, no video)
+// it sets the volume.
 $('stage').addEventListener('wheel', (event) => {
     if (!state.info) return;
+    if (onPicture(event)) {
+        event.preventDefault();
+        zoomByWheel(event);
+        return;
+    }
+    if (event.target.closest('.panel')) return;
     setVolume(state.volume - Math.sign(event.deltaY) * VOLUME_STEP, false);
     toast(volumeText(state.volume));
-}, { passive: true });
+}, { passive: false });
+// A right click on the picture: fitted to 1:1 (the clicked point stays under the cursor), anything
+// else back to fitted. No context menu.
+$('stage').addEventListener('contextmenu', (event) => {
+    if (!hasVideo() || event.target.closest('.panel')) return;
+    event.preventDefault();
+    if (!onPicture(event)) return;
+    setZoom(view.fit ? 1 : null, event.clientX, event.clientY);
+});
+// A picture larger than the window is dragged around (the hand cursor; the closed hand while
+// dragging). A move of a few pixels makes it a drag, not a click. (Listened to on the stage: the
+// renderer host may put a new canvas in the old one's place.)
+{
+    let drag = null;
+    const stage = $('stage');
+    stage.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0 || event.target !== host.canvas || !stage.classList.contains('pannable')) return;
+        const place = placement();
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, px: place.x, py: place.y, moved: false };
+        host.canvas.setPointerCapture(event.pointerId);
+    });
+    stage.addEventListener('pointermove', (event) => {
+        if (!drag || event.pointerId !== drag.id) return;
+        const dx = event.clientX - drag.x;
+        const dy = event.clientY - drag.y;
+        if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+        if (!drag.moved) {
+            drag.moved = true;
+            stage.classList.add('panning');
+        }
+        const place = placement();
+        view.cx = (place.width / 2 - (drag.px + dx)) / place.w;
+        view.cy = (place.height / 2 - (drag.py + dy)) / place.h;
+        layout();
+    });
+    const end = (event) => {
+        if (!drag || event.pointerId !== drag.id) return;
+        if (drag.moved) {
+            panned = true;  // (the click that follows the drag is not one; none may follow)
+            setTimeout(() => { panned = false; }, 0);
+        }
+        drag = null;
+        stage.classList.remove('panning');
+    };
+    stage.addEventListener('pointerup', end);
+    stage.addEventListener('pointercancel', end);
+}
 
 // Dropped files are opened by C++ (it gets their paths); the page only keeps the browser from
 // trying to show them itself.
