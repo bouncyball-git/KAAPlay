@@ -378,7 +378,7 @@ export async function runSelfTest(k, config) {
         const box = about.getBoundingClientRect();
         // Nothing over the page but the box: the point beside it is the page's own.
         const beside = document.elementFromPoint(Math.max(2, box.left - 40), box.top + box.height / 2);
-        check(shown && /Version \d/.test(aboutText) && /FFmpeg \S+/.test(aboutText) && aboutText.includes('© 2026 Bouncyball') && aboutText.includes('Dedicated to KAA') && aboutText.includes('WebGL2'),
+        check(shown && /Version \d/.test(aboutText) && /FFmpeg \S+/.test(aboutText) && aboutText.includes('© 2026 Bouncyball') && aboutText.includes('Dedicato al mio caro amico KAA') && aboutText.includes('WebGL2'),
               'About shows the version, FFmpeg\'s, the copyright', { shown, aboutText });
         // WebKitGTK: which of its builds, API 6.0 (GTK 4) or API 4.1 (GTK 3).
         check(!aboutText.includes('WebKitGTK') || /WebKitGTK \S+ \(API \d+\.\d+, GTK \d\)/.test(aboutText),
