@@ -1,0 +1,46 @@
+# The AppImage's build environment (./build.sh appimage builds this image once, with podman or
+# docker): Ubuntu 22.04, whose glibc (2.35) is the oldest the AppImage runs on, so it runs on
+# distros from 2022 on (Ubuntu 22.04+, Debian 12+, Fedora 36+, current Arch and openSUSE).
+#
+#   GTK 3 + WebKitGTK API 4.1 (webkit2gtk-4.1): the WebKitGTK every distro of that age has; no
+#       bubblewrap sandbox to see the AppImage's files through, unlike API 6.0's.
+#   GStreamer: WebKitGTK plays Web Audio (the page's AudioWorklet) through it.
+#   FFmpeg 8.1, built here as an LGPL shared build, as the Windows build's (BtbN's LGPL build):
+#       VA-API (Intel, AMD), NVDEC (NVIDIA: libcuda is loaded from the system at run time),
+#       dav1d (AV1). Not the distro's: Ubuntu's is a GPL build of FFmpeg 4.4.
+#   appimagetool and the AppImage runtime (type 2, static: needs only fusermount on the system).
+FROM docker.io/library/ubuntu:22.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential cmake ninja-build pkg-config git curl ca-certificates xz-utils file \
+        nasm patchelf perl \
+        libgtk-3-dev libwebkit2gtk-4.1-dev \
+        libva-dev libdrm-dev libdav1d-dev \
+        gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio gstreamer1.0-alsa \
+        libglib2.0-bin librsvg2-common gsettings-desktop-schemas desktop-file-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# FFmpeg's headers for NVIDIA's decoder (MIT; nothing linked: libcuda is opened at run time).
+ARG NV_CODEC_HEADERS=n13.0.19.0
+RUN git clone --depth 1 --branch "$NV_CODEC_HEADERS" https://github.com/FFmpeg/nv-codec-headers /tmp/nv \
+    && make -C /tmp/nv PREFIX=/opt/ffmpeg install && rm -rf /tmp/nv
+
+ARG FFMPEG_VERSION=8.1.4
+RUN curl -fsSL "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" | tar -xJ -C /tmp \
+    && cd "/tmp/ffmpeg-${FFMPEG_VERSION}" \
+    && PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig ./configure --prefix=/opt/ffmpeg \
+        --enable-shared --disable-static --disable-programs --disable-doc --disable-avdevice \
+        --enable-vaapi --enable-libdrm --enable-ffnvcodec --enable-nvdec --enable-cuvid \
+        --enable-libdav1d --disable-xlib --disable-libxcb --disable-sdl2 \
+    && grep -q 'FFMPEG_LICENSE "LGPL version 2.1 or later"' config.h \
+    && make -j"$(nproc)" && make install && cd / && rm -rf "/tmp/ffmpeg-${FFMPEG_VERSION}"
+
+RUN curl -fsSL -o /tmp/appimagetool \
+        https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage \
+    && chmod +x /tmp/appimagetool && cd /opt && /tmp/appimagetool --appimage-extract >/dev/null \
+    && mv /opt/squashfs-root /opt/appimagetool && rm /tmp/appimagetool \
+    && curl -fsSL -o /opt/appimage-runtime-x86_64 \
+        https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+
+ENV PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig

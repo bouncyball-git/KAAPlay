@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds KAAPlay on macOS or Linux. Actions run in order; with none, it builds.
 #
-#   ./build.sh [clean] [build] [test] [run] [--clean] [--debug] [--gtk=auto|4|3] [-- <arguments for KAAPlay>]
+#   ./build.sh [clean] [build] [test] [run] [appimage] [--clean] [--debug] [--gtk=auto|4|3] [-- <arguments for KAAPlay>]
 #
 #   clean   deletes this build's folder
 #   build   configures (first time: downloads uniapi, nlohmann/json) and builds
@@ -9,6 +9,11 @@
 #           for a minute or two, leave it alone) into build/debug/selftest and prints its summary;
 #           fails if a step did. Debug build only.
 #   run     builds, then starts KAAPlay with the arguments after --
+#   appimage  Linux: the AppImage, build/appimage/KAAPlay-<version>-x86_64.AppImage (with --debug:
+#           KAAPlay-<version>-debug-x86_64.AppImage, which has the self-test), for any distro with
+#           glibc 2.35 or newer (2022 on). Built in an Ubuntu 22.04 container (podman or docker;
+#           packaging/appimage/): GTK 3, WebKitGTK 4.1 and an LGPL FFmpeg 8.1 inside it; --gtk is
+#           not used. The first one takes a while (the container's image, FFmpeg).
 #
 #   Without --debug: the release, in build/release. No self-test in it: none of its code, nor its
 #           switches (--selftest, --remote-debugging-port), and web/ embedded without its
@@ -40,8 +45,8 @@ while [ $# -gt 0 ]; do
         --debug) debug=1 ;;
         --clean|-clean) clean_first=1 ;;
         --gtk=*) gtk="${1#*=}" ;;
-        clean|build|test|run) actions+=("$1") ;;
-        *) echo "unknown argument: $1 (clean, build, test, run, --clean, --debug, --gtk=; KAAPlay's own after --)" >&2; exit 2 ;;
+        clean|build|test|run|appimage) actions+=("$1") ;;
+        *) echo "unknown argument: $1 (clean, build, test, run, appimage, --clean, --debug, --gtk=; KAAPlay's own after --)" >&2; exit 2 ;;
     esac
     shift
 done
@@ -101,8 +106,23 @@ do_test() {
     fi
 }
 
+# The AppImage, in a container (packaging/appimage/): its image is built once, then reused.
+do_appimage() {
+    local engine out="$root/build/appimage" user=()
+    engine="$(command -v podman || command -v docker)" || {
+        echo "the AppImage is built in a container: install podman (or docker)" >&2; exit 1; }
+    # Rootless podman runs as the user already; docker's files would be root's.
+    [ "$(basename "$engine")" = docker ] && user=(--user "$(id -u):$(id -g)")
+    mkdir -p "$out"
+    step "The AppImage's build environment (Ubuntu 22.04, FFmpeg $(sed -n 's/^ARG FFMPEG_VERSION=//p' "$root/packaging/appimage/Containerfile"))"
+    "$engine" build -t kaaplay-appimage -f "$root/packaging/appimage/Containerfile" "$root/packaging/appimage"
+    "$engine" run --rm ${user[@]+"${user[@]}"} -v "$root:/src:ro" -v "$out:/out" kaaplay-appimage \
+        bash /src/packaging/appimage/make-appimage.sh "$(echo "$config" | tr '[:upper:]' '[:lower:]')"
+}
+
 for action in "${actions[@]}"; do
     case "$action" in
+        appimage) do_appimage ;;
         clean) step "Clean $build_dir"; rm -rf "$build_dir" ;;
         build) do_build ;;
         test) do_test ;;
