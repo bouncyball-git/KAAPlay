@@ -1079,12 +1079,13 @@ function timecode(seconds) {
 }
 
 // The window fitted to the video's shape (src/main.cpp: fitWindow), once for each file and shape:
-// so there are no bars beside or above the picture. Resizing then keeps that shape.
+// so there are no bars beside or above the picture. It is then resized freely, the picture centred
+// in it; a right click fits it again (`again`).
 let fittedTo = '';
-function fitWindow() {
+function fitWindow(again = false) {
     if (!state.info || !hasVideo()) return;
     const key = `${state.info.token}:${state.aspect.toFixed(4)}`;
-    if (key === fittedTo) return;
+    if (key === fittedTo && !again) return;
     fittedTo = key;
     app.native.fitWindow(state.aspect).catch(() => {});
 }
@@ -1431,12 +1432,13 @@ $('stage').addEventListener('wheel', (event) => {
     toast(volumeText(state.volume));
 }, { passive: false });
 // A right click on the picture: fitted to 1:1 (the clicked point stays under the cursor), anything
-// else back to fitted. No context menu.
+// else back to fitted. And, there or on the bars beside it, the window takes the video's shape
+// again, after it was resized. No context menu.
 $('stage').addEventListener('contextmenu', (event) => {
     if (!hasVideo() || event.target.closest('.panel')) return;
     event.preventDefault();
-    if (!onPicture(event)) return;
-    setZoom(view.fit ? 1 : null, event.clientX, event.clientY);
+    if (onPicture(event)) setZoom(view.fit ? 1 : null, event.clientX, event.clientY);
+    fitWindow(true);
 });
 // A picture larger than the window is dragged around (the hand cursor; the closed hand while
 // dragging). A move of a few pixels makes it a drag, not a click. (Listened to on the stage: the

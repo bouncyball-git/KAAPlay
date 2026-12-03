@@ -36,6 +36,7 @@
 #   --clean (or -clean) deletes this build's folder first, then does the actions (build when none
 #           is given): ./build.sh --clean is a clean build.
 #   --gtk   Linux: the GTK uniapi builds on (auto: 4 when its development files are there, else 3).
+#           Set at each build, so a build without it is back on auto.
 #   --prefix=<folder>  where install puts it (~/.local on Linux, ~/Applications on macOS).
 #   --uniapi=<which>  which uniapi to build with: a commit, tag or branch of its GitHub repository
 #           (main: the newest, fetched again at each build), or a local checkout's folder
@@ -227,6 +228,9 @@ do_build() {
         package_args=(-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DFFMPEG_ROOT="$ffmpeg_macos")
     fi
     [ "$(configured_uniapi)" != "$uniapi" ] && again=1
+    # Another GTK than the folder was configured with (--gtk=3 after a build without it, or back).
+    if [ "$(uname)" = Linux ] && [ -f "$build_dir/CMakeCache.txt" ] && \
+       ! grep -q "^UNIAPI_GTK:[A-Z]*=$gtk\$" "$build_dir/CMakeCache.txt"; then again=1; fi
     if [ -n "$uniapi" ] && [ ! -d "$uniapi" ] && ! [[ "$uniapi" =~ ^[0-9a-fA-F]{40}$ ]]; then again=1; fi
     if { [ ! -f "$build_dir/build.ninja" ] && [ ! -f "$build_dir/Makefile" ]; } || [ $again -eq 1 ]; then
         local tests=OFF extra=()

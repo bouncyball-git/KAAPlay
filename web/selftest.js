@@ -968,6 +968,25 @@ export async function runSelfTest(k, config) {
         rightClick(middle(rect()));
         check(Math.abs(rect().height - fitted.height) < 1, 'right click again: fitted', { now: size(rect()) });
 
+        // The window in another shape than the video's (resized freely): the picture centred in
+        // it, bars beside or above; a right click on a bar gives the window the video's shape again.
+        const shape = () => window.innerWidth / window.innerHeight;
+        await app.native.fitWindow(4 / 3);
+        await waitFor(() => Math.abs(shape() - 4 / 3) < 0.02, 4000, 'the window in 4:3');
+        await sleep(100);
+        const loose = rect(), around = stage.getBoundingClientRect();
+        check(Math.abs(loose.width / loose.height - 16 / 9) < 0.02
+              && Math.abs((loose.left + loose.right) - (around.left + around.right)) < 2
+              && Math.abs((loose.top + loose.bottom) - (around.top + around.bottom)) < 2 && loose.top - around.top > 10,
+              'a 4:3 window: the 16:9 picture keeps its shape, centred, bars above and below',
+              { picture: size(loose), stage: size(around) });
+        stage.dispatchEvent(new MouseEvent('contextmenu', { clientX: around.left + around.width / 2, clientY: around.top + 3,
+                                                            button: 2, bubbles: true, cancelable: true }));
+        await waitFor(() => Math.abs(shape() - 16 / 9) < 0.02, 4000, 'the window in the video\'s shape again');
+        await sleep(100);
+        check(Math.abs(rect().height - stage.getBoundingClientRect().height) < 2,
+              'a right click on a bar: the window fitted, the picture filling it', { now: size(rect()) });
+
         for (let i = 0; i < 20 && rect().width < room.w * 2; i++) wheel(-100, middle(rect()));
         const zoomed = rect();
         check(stage.classList.contains('pannable') && zoomed.left < 0 && zoomed.top < 0 && zoomed.right > room.w,

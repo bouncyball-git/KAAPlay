@@ -147,8 +147,8 @@ int main() {
     // with their meters (1059 px), and some room either side of the speed (the self-test checks it).
     options.minWidth = kMinWidth;
     options.minHeight = 270;
-    // The page area keeps the video's shape while the window is resized (fitWindow sets it).
-    options.keepAspectRatio = true;
+    // (No keepAspectRatio: the window is resized freely, the picture centred in it; fitWindow gives
+    // it the video's shape when a file opens, and again at a right click.)
     options.backgroundColor = "#000000";
     options.titleBar = uniapi::TitleBar::Dark;
     options.rememberPlacement = "main";
@@ -270,7 +270,7 @@ int main() {
     });
     // The window fitted to the video's shape (aspect: width / height, the pixels' own included): its
     // page area as wide as now (narrower where that would be too tall for the screen), and kept on
-    // its screen; resizing keeps that shape. Not in full screen, maximised or minimised.
+    // its screen. Not in full screen, maximised or minimised.
     app.expose("fitWindow", [&](double aspect) {
         if (!(aspect > 0.1 && aspect < 10) || app.fullscreen() || app.maximized() || app.minimized()) return false;
         const uniapi::Size now = app.size();
@@ -301,7 +301,7 @@ int main() {
         }
         const int w = static_cast<int>(std::lround(width));
         const int h = static_cast<int>(std::lround(height));
-        app.setSize(w, h);  // (also when it is that size already: the shape resizing keeps)
+        app.setSize(w, h);
         if (const auto at = app.position(); at && screen) {
             // Back onto its screen if it now reaches past its right or bottom edge.
             const int right = screen->x + screen->width, bottom = screen->y + static_cast<int>(screen->height * 0.95);
