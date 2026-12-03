@@ -180,17 +180,23 @@ check_gtk() {
         *" debian "*|*" ubuntu "*) family=debian ;;
         *" arch "*) family=arch ;;
     esac
-    # Debian, Ubuntu: is WebKitGTK 6.0 in the release's packages at all (Ubuntu 22.04: no)?
-    local apt_has4=1
+    # Debian, Ubuntu: do the release's packages hold GTK 4.10+ and WebKitGTK 6.0 at all? (Ubuntu
+    # 22.04: WebKitGTK 6.0 yes, in its updates, but GTK 4.6: installing them would not help.)
+    local apt_has4=1 gtk4_version
     if [ "$family" = debian ] && command -v apt-cache >/dev/null 2>&1; then
         apt-cache show libwebkitgtk-6.0-dev >/dev/null 2>&1 || apt_has4=0
+        gtk4_version="$(apt-cache policy libgtk-4-dev 2>/dev/null | sed -n 's/^ *Candidate: *//p')"
+        if [ -z "$gtk4_version" ] || [ "$gtk4_version" = "(none)" ] || \
+           ! dpkg --compare-versions "$gtk4_version" ge 4.10 2>/dev/null; then
+            apt_has4=0
+        fi
     fi
     {
         echo "GTK and WebKitGTK's development files were not found (--gtk=$gtk).$([ "$gtk" = auto ] && echo ' One of the two is needed:')"
         if [ "$gtk" != 3 ]; then
             echo "  GTK 4.10+ with WebKitGTK 6.0: missing $missing4"
             if [ "$family" = debian ] && [ $apt_has4 -eq 0 ]; then
-                echo "      (this release has no libwebkitgtk-6.0-dev package: the GTK 3 one below)"
+                echo "      (not in this release's packages${gtk4_version:+: its GTK 4 is $gtk4_version}: the GTK 3 one below)"
             else
                 [ "$family" != arch ] && echo "      Debian, Ubuntu   sudo apt install libgtk-4-dev libwebkitgtk-6.0-dev"
                 [ "$family" != debian ] && echo "      Arch, Manjaro    sudo pacman -S gtk4 webkitgtk-6.0"
