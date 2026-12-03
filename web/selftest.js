@@ -655,14 +655,17 @@ export async function runSelfTest(k, config) {
         }
     }));
 
-    for (const [name, label] of [['ten', '10-bit 4:2:0 FFV1 (16-bit textures)'], ['prores', 'ProRes 4:2:2 10-bit'], ['odd', '641×361 4:4:4']]) {
+    const formats = [['ten', '10-bit 4:2:0 FFV1 (16-bit textures)'], ['prores', 'ProRes 4:2:2 10-bit'], ['odd', '641×361 4:4:4']];
+    if (clips.av1) formats.push(['av1', 'AV1 (on the GPU\'s decoder where there is one, else dav1d)']);
+    for (const [name, label] of formats) {
         await step(label, async () => {
             const info = await open(name);
             await pause();
             await seekExact(1);
             const result = await compareWithFFmpeg(clips[name], 1, name);
             check(result.frame === 25, 'frame 25 at 1 s', result);
-            return { output: info.video.outputFormat, audio: info.audio && info.audio.codec, ...result };
+            return { decoder: `${info.video.codec}${info.video.hardware ? ` on ${info.video.hardware}` : ' (software)'}`,
+                     output: info.video.outputFormat, audio: info.audio && info.audio.codec, ...result };
         });
     }
 
@@ -737,7 +740,7 @@ export async function runSelfTest(k, config) {
     });
 
     await step('previous and next clip in the folder', async () => {
-        // The clips folder in natural order: broken.mkv, four3.mkv, main.mkv, odd.mkv, pq.mkv, prores.mov, ten.mkv, tone.flac
+        // The clips folder in natural order: av1.mkv (when made), broken.mkv, four3.mkv, main.mkv, odd.mkv, pq.mkv, prores.mov, ten.mkv, tone.flac
         await open('main');
         await waitFor(() => k.neighbours.next !== null, 2000, 'the neighbours');
         const atMain = { ...k.neighbours };

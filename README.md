@@ -42,9 +42,19 @@ Video player for KAA: FFmpeg decodes in C++, and a web page (WebView2, through
 - **Planar YUV, not RGB.** 4:2:0 is 1.5 bytes per pixel, not 4. The shader converts with the
   picture's own matrix (BT.601, 709 or 2020) and range (limited or full). 10- and 12-bit video
   stays at full precision through 16-bit textures (`EXT_texture_norm16`).
-- **Hardware decoding.** D3D11VA on Windows (DXVA2, then software, as fallbacks; VA-API or CUDA
-  on Linux; VideoToolbox on macOS). Pictures come back from the GPU as NV12 or P010, which the
-  page draws as they are.
+- **Hardware decoding, per file.** Each file is decoded on the first GPU path that can decode it:
+  on Windows D3D11VA (drawn natively), then CUDA (NVIDIA's NVDEC), then Vulkan, then DXVA2 where
+  there is no D3D11VA; VA-API, CUDA, Vulkan on Linux; VideoToolbox on macOS; software when none
+  can. Which one can depends on the GPU and on the stream (codec, profile, bit depth, chroma), and
+  a decoder only says so when it decodes: each is tried on the file's first packets (kept and
+  played again), the trial ending as soon as the GPU is refused. AV1 goes to FFmpeg's own `av1`
+  decoder for the GPU (the default, dav1d, is software only). FFV1 stays in software (Vulkan's
+  compute decoder is slower than the CPU). The CUDA and Vulkan devices are made in the background
+  at the start. Measured on an RTX 4070 Ti SUPER: H.264 8-bit, HEVC up to 10-bit, VP9, AV1 and
+  MPEG-2 on D3D11VA; HEVC 12-bit and 4:4:4, MPEG-4 Part 2 and MJPEG on CUDA; ProRes on Vulkan;
+  H.264 10-bit and 4:2:2, HEVC 4:2:2, DNxHD, Theora and FFV1 in software (no GPU path for them).
+  Pictures from CUDA and Vulkan are copied from the GPU for the page; 4:2:2, 4:4:4 and 12-bit
+  keep their chroma and depth.
 - **A/V sync in the page.** The AudioWorklet reports which media time it is rendering at which
   context frame, and `getOutputTimestamp()` turns that into the time being heard now. Pictures
   are shown on `requestAnimationFrame` (vsync) against that clock. Files without sound use a
@@ -106,7 +116,7 @@ output under the page and its HDR10 are Windows-only so far. Not tried on these 
 ## Using it
 
 ```
-kaaplay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vaapi|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
+kaaplay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vulkan|vaapi|...] [--video=native|web] [--hdr=auto|on|off] [--mute]
         [--profile=<folder>] [--devtools]
 kaaplay --selftest=<folder> | --remote-debugging-port=9222     (the debug build only)
 ```

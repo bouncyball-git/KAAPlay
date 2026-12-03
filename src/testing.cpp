@@ -434,6 +434,12 @@ json MakeClips(const std::string& folder) {
         clip.write();
         clips["pq"] = at("pq.mkv");
     }
+    if (avcodec_find_encoder_by_name("libsvtav1")) {  // AV1: on the GPU's decoder where there is one
+        ClipWriter clip(at("av1.mkv"));
+        clip.addVideo({"libsvtav1", AV_PIX_FMT_YUV420P, 1280, 720, 50});  // as main.mkv: the native output's colour edges weigh the same
+        clip.write();
+        clips["av1"] = at("av1.mkv");
+    }
     {
         ClipWriter clip(at("four3.mkv"));  // another shape: the window fits it
         clip.addVideo({"ffv1", AV_PIX_FMT_YUV420P, 480, 360, 25});

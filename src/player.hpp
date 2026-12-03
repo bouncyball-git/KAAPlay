@@ -23,6 +23,9 @@
 #include <uniapi/uniapi.hpp>
 
 #include <atomic>
+#include <map>
+#include <mutex>
+#include <thread>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,8 +33,9 @@
 namespace kaa {
 
 struct PlayerOptions {
-    // Hardware decoding: "auto" (the platform's usual API, software if it can't), "no", or an
-    // FFmpeg device type ("d3d11va", "dxva2", "cuda", "vaapi", "videotoolbox"...).
+    // Hardware decoding: "auto" (each file on the first of the platform's GPU decoders that can
+    // decode it, software if none can), "no", or one FFmpeg device type ("d3d11va", "dxva2",
+    // "cuda", "vulkan", "vaapi", "videotoolbox"...).
     std::string hwdec = "auto";
     // Where pictures are drawn: "native" (under the page, straight from the GPU decoder, where the
     // platform has it: Windows) or "web" (copied into the page, drawn with WebGL).
@@ -112,10 +116,19 @@ private:
     void sessionFailed(uint64_t id, const std::string& message);
     void stopSession();
     void publishPendingStep();
+    // Any thread: the GPU decoding device of `type` (an AVHWDeviceContext), made the first time and
+    // kept (D3D11VA: the native output's own, where there is one). Null where it can't be made
+    // (no such GPU or driver): not tried again.
+    struct AVBufferRef* hardwareDevice(int type);
+    // Makes the CUDA and Vulkan devices on a thread of their own, once (configure).
+    void warmUpHardware();
 
     uniapi::App& app_;
     PlayerOptions options_;
     std::unique_ptr<NativeVideo> native_;  // null, or not available(): the page draws
+    std::mutex hardwareMutex_;
+    std::map<int, struct AVBufferRef*> hardwareDevices_;  // by AVHWDeviceType; null: can't be made
+    std::thread warmUp_;
     bool useNative_ = true;
     SlotPool videoPool_;
     SlotPool audioPool_;

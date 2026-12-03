@@ -266,12 +266,16 @@ const char* MatrixName(AVColorSpace space, int height) {
 std::vector<AVHWDeviceType> HardwareTypes(const std::string& hwdec) {
     if (hwdec.empty() || hwdec == "no" || hwdec == "off") return {};
     if (hwdec == "auto") {
+        // In the order they are tried for each file. D3D11VA first: its pictures are drawn
+        // natively, as they are. CUDA (NVIDIA's NVDEC) and Vulkan decode more (HEVC 12-bit and
+        // 4:4:4, MPEG-4 Part 2, MJPEG; ProRes and FFV1 by Vulkan's compute decoders); their
+        // pictures are copied from the GPU for the page.
 #if defined(_WIN32)
-        return {AV_HWDEVICE_TYPE_D3D11VA, AV_HWDEVICE_TYPE_DXVA2};
+        return {AV_HWDEVICE_TYPE_D3D11VA, AV_HWDEVICE_TYPE_CUDA, AV_HWDEVICE_TYPE_VULKAN, AV_HWDEVICE_TYPE_DXVA2};
 #elif defined(__APPLE__)
         return {AV_HWDEVICE_TYPE_VIDEOTOOLBOX};
 #else
-        return {AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_CUDA};
+        return {AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_CUDA, AV_HWDEVICE_TYPE_VULKAN};
 #endif
     }
     const AVHWDeviceType type = av_hwdevice_find_type_by_name(hwdec.c_str());
@@ -385,6 +389,8 @@ struct Player::Session {
     AVBufferRef* hwDevice = nullptr;
     AVPixelFormat hwFormat = AV_PIX_FMT_NONE;
     std::string hwName;
+    // The packets read to try the GPU decoders on (choosing one), played again first.
+    std::deque<AVPacket*> replay;
     VideoLayout layout;
     double frameDuration = 1.0 / 25;
     AVFrame* transferred = nullptr;  // a hardware picture copied to memory
@@ -456,6 +462,7 @@ struct Player::Session {
         avcodec_free_context(&subtitle.codec);
         avformat_close_input(&format);
         av_buffer_unref(&hwDevice);
+        dropReplay();
         av_frame_free(&transferred);
         sws_freeContext(sws);
         swr_free(&swr);
@@ -575,28 +582,152 @@ struct Player::Session {
         return AV_PIX_FMT_NONE;
     }
 
-    void setUpHardware(AVCodecContext* codec, const AVCodec* decoder) {
-        for (AVHWDeviceType type : HardwareTypes(hwdec)) {
-            for (int i = 0;; ++i) {
-                const AVCodecHWConfig* config = avcodec_get_hw_config(decoder, i);
-                if (!config) break;
-                if (!(config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) || config->device_type != type) continue;
-                if (native && native->device() && type == AV_HWDEVICE_TYPE_D3D11VA) {
-                    // The native output's own device: its pictures can be drawn as they are. A
-                    // few more surfaces, for the pictures it holds until they are shown.
-                    hwDevice = av_buffer_ref(native->device());
-                    codec->extra_hw_frames = 10;
-                } else if (av_hwdevice_ctx_create(&hwDevice, type, nullptr, nullptr, 0) < 0) {
-                    break;
-                }
-                hwFormat = config->pix_fmt;
-                hwName = av_hwdevice_get_type_name(type);
-                codec->hw_device_ctx = av_buffer_ref(hwDevice);
-                codec->opaque = this;
-                codec->get_format = GetFormat;
-                return;
+    // --- Choosing the GPU decoder (demux thread, opening) ---
+    //
+    // Which GPU path decodes a file depends on the GPU, its driver and the stream itself (codec,
+    // profile, bit depth, chroma), and a decoder only says so when it decodes. So each candidate,
+    // a decoder on one of HardwareTypes()'s devices in their order, is tried on the file's first
+    // packets (from a keyframe), which are kept and played again; the first that gives GPU
+    // pictures decodes the file. None: software. AV1's hardware decoder is FFmpeg's own "av1"
+    // (the default, dav1d, is software only).
+
+    struct HardwareChoice {
+        const AVCodec* decoder = nullptr;
+        AVHWDeviceType type = AV_HWDEVICE_TYPE_NONE;
+        AVPixelFormat format = AV_PIX_FMT_NONE;
+    };
+
+    static AVPixelFormat HardwareConfig(const AVCodec* decoder, AVHWDeviceType type) {
+        for (int i = 0;; ++i) {
+            const AVCodecHWConfig* config = avcodec_get_hw_config(decoder, i);
+            if (!config) return AV_PIX_FMT_NONE;
+            if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) && config->device_type == type) {
+                return config->pix_fmt;
             }
         }
+    }
+
+    // GPU decoders slower than the CPU's: FFV1 on Vulkan (FFmpeg's compute decoder: 0.8x real time
+    // at 1080p on an RTX 4070 Ti SUPER, where the CPU does 25x).
+    static bool SlowerOnGpu(AVCodecID codec, AVHWDeviceType type) {
+        return codec == AV_CODEC_ID_FFV1 && type == AV_HWDEVICE_TYPE_VULKAN;
+    }
+
+    // While trying: the GPU's format or nothing (no quiet fall back to software). Offered formats
+    // without it, the GPU can't: the trial ends there (H.264's decoder would ask again at every
+    // packet, ~100 ms in all).
+    struct Trial {
+        AVPixelFormat format = AV_PIX_FMT_NONE;
+        bool refused = false;
+    };
+    static AVPixelFormat TrialFormat(AVCodecContext* codec, const AVPixelFormat* formats) {
+        auto* trial = static_cast<Trial*>(codec->opaque);
+        for (const AVPixelFormat* f = formats; *f != AV_PIX_FMT_NONE; ++f) {
+            if (*f == trial->format) return *f;
+        }
+        trial->refused = true;
+        return AV_PIX_FMT_NONE;
+    }
+
+    void dropReplay() {
+        for (AVPacket*& p : replay) av_packet_free(&p);
+        replay.clear();
+    }
+
+    // Reads the file's first packets into `replay`: up to 24 of the video's from its first
+    // keyframe (enough for a decoder to give a picture), within 64 MB.
+    void readTrialPackets(int videoIndex) {
+        int videoPackets = 0;
+        size_t bytes = 0;
+        bool keyframe = false;
+        while (!abort && videoPackets < 24 && bytes < (64u << 20) && replay.size() < 4000) {
+            AVPacket* packet = av_packet_alloc();
+            if (!packet || av_read_frame(format, packet) < 0) {
+                av_packet_free(&packet);
+                break;
+            }
+            if (packet->stream_index == videoIndex) {
+                keyframe = keyframe || (packet->flags & AV_PKT_FLAG_KEY);
+                if (keyframe) ++videoPackets;
+            }
+            bytes += packet->size;
+            replay.push_back(packet);
+        }
+    }
+
+    // Whether `choice` decodes a picture of the trial packets on the GPU.
+    bool tryHardware(const AVStream* stream, const HardwareChoice& choice, AVBufferRef* device) {
+        AVCodecContext* codec = avcodec_alloc_context3(choice.decoder);
+        if (!codec || avcodec_parameters_to_context(codec, stream->codecpar) < 0) {
+            avcodec_free_context(&codec);
+            return false;
+        }
+        codec->pkt_timebase = stream->time_base;
+        codec->thread_count = 1;
+        codec->hw_device_ctx = av_buffer_ref(device);
+        Trial trial{choice.format};
+        codec->opaque = &trial;
+        codec->get_format = TrialFormat;
+        const int quiet = av_log_get_level();
+        av_log_set_level(AV_LOG_QUIET);  // (a decoder that can't says so loudly)
+        bool decoded = false;
+        if (avcodec_open2(codec, choice.decoder, nullptr) >= 0) {
+            AVFrame* frame = av_frame_alloc();
+            bool keyframe = false;
+            auto take = [&] {
+                while (!decoded && avcodec_receive_frame(codec, frame) >= 0) {
+                    decoded = frame->format == choice.format;
+                    av_frame_unref(frame);
+                }
+            };
+            for (AVPacket* packet : replay) {
+                if (decoded || trial.refused || abort) break;
+                if (packet->stream_index != stream->index) continue;
+                keyframe = keyframe || (packet->flags & AV_PKT_FLAG_KEY);
+                if (!keyframe) continue;
+                if (avcodec_send_packet(codec, packet) < 0 && avcodec_send_packet(codec, packet) < 0) break;
+                take();
+            }
+            if (!decoded && !trial.refused && avcodec_send_packet(codec, nullptr) >= 0) take();  // what it still holds
+            av_frame_free(&frame);
+        }
+        av_log_set_level(quiet);
+        avcodec_free_context(&codec);
+        return decoded;
+    }
+
+    // The decoder and GPU device for the video (`decoder` its software decoder): sets hwDevice,
+    // hwFormat, hwName. Returns the decoder to open.
+    const AVCodec* chooseHardware(const AVStream* stream, const AVCodec* decoder) {
+        const std::vector<AVHWDeviceType> types = HardwareTypes(hwdec);
+        if (types.empty()) return decoder;
+        const AVCodec* gpuDecoder = decoder;
+        if (stream->codecpar->codec_id == AV_CODEC_ID_AV1) {
+            if (const AVCodec* own = avcodec_find_decoder_by_name("av1")) gpuDecoder = own;
+        }
+        readTrialPackets(stream->index);
+        for (AVHWDeviceType type : types) {
+            const HardwareChoice choice{gpuDecoder, type, HardwareConfig(gpuDecoder, type)};
+            if (choice.format == AV_PIX_FMT_NONE) continue;  // FFmpeg has no such decoder
+            if (SlowerOnGpu(stream->codecpar->codec_id, type)) continue;
+            // DXVA2 decodes what D3D11VA does (the same decoders): only where there is no D3D11VA.
+            if (type == AV_HWDEVICE_TYPE_DXVA2 && player.hardwareDevice(AV_HWDEVICE_TYPE_D3D11VA)) continue;
+            AVBufferRef* device = player.hardwareDevice(type);
+            if (!device || !tryHardware(stream, choice, device)) continue;
+            hwDevice = av_buffer_ref(device);
+            hwFormat = choice.format;
+            hwName = av_hwdevice_get_type_name(type);
+            return gpuDecoder;
+        }
+        return decoder;  // in software
+    }
+
+    void setUpHardware(AVCodecContext* codec) {
+        codec->hw_device_ctx = av_buffer_ref(hwDevice);
+        codec->opaque = this;
+        codec->get_format = GetFormat;
+        // The native output's pictures: a few more surfaces, held until they are shown.
+        if (native && native->device() && hwDevice->data == native->device()->data) codec->extra_hw_frames = 10;
     }
 
     bool openTrack(Track& track, int index, std::string& error) {
@@ -606,6 +737,7 @@ struct Player::Session {
             error = std::string("no decoder for ") + avcodec_get_name(stream->codecpar->codec_id);
             return false;
         }
+        if (decoder->type == AVMEDIA_TYPE_VIDEO) decoder = chooseHardware(stream, decoder);
         AVCodecContext* codec = avcodec_alloc_context3(decoder);
         if (!codec || avcodec_parameters_to_context(codec, stream->codecpar) < 0) {
             avcodec_free_context(&codec);
@@ -614,7 +746,7 @@ struct Player::Session {
         }
         codec->pkt_timebase = stream->time_base;
         codec->thread_count = 0;  // as many as the machine has
-        if (decoder->type == AVMEDIA_TYPE_VIDEO) setUpHardware(codec, decoder);
+        if (decoder->type == AVMEDIA_TYPE_VIDEO && hwDevice) setUpHardware(codec);
         const int result = avcodec_open2(codec, decoder, nullptr);
         if (result < 0) {
             avcodec_free_context(&codec);
@@ -794,8 +926,11 @@ struct Player::Session {
         const AVPixFmtDescriptor* desc = source != AV_PIX_FMT_NONE ? av_pix_fmt_desc_get(source) : nullptr;
         const int depth = desc ? desc->comp[0].depth : 8;
         AVPixelFormat output;
-        if (hwDevice) {
-            output = depth > 8 && norm16 ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;  // what the GPU hands back
+        // 4:2:0 up to 10 bits from the GPU: as it hands it back (NV12, P010). Anything else (4:4:4,
+        // 4:2:2, 12-bit, whatever the GPU gives) as the same stream decoded in software.
+        const bool gpu420 = desc && desc->log2_chroma_w == 1 && desc->log2_chroma_h == 1 && depth <= 10;
+        if (hwDevice && gpu420) {
+            output = depth > 8 && norm16 ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
         } else if (source != AV_PIX_FMT_NONE && DrawsDirectly(source, norm16)) {
             output = source;
         } else {
@@ -861,6 +996,7 @@ struct Player::Session {
                 }
                 video.queue.flush();
                 audio.queue.flush();
+                dropReplay();
                 if (subtitle.codec) avcodec_flush_buffers(subtitle.codec);
                 {
                     std::lock_guard<std::mutex> pointLock(seekPointMutex);
@@ -876,7 +1012,14 @@ struct Player::Session {
             }
             lock.unlock();
 
-            const int result = av_read_frame(format, packet);
+            int result = 0;
+            if (!replay.empty()) {  // the packets read to choose the decoder, first
+                av_packet_move_ref(packet, replay.front());
+                av_packet_free(&replay.front());
+                replay.pop_front();
+            } else {
+                result = av_read_frame(format, packet);
+            }
             if (result < 0) {
                 if (abort) break;
                 if (result == AVERROR(EAGAIN)) {
@@ -1474,12 +1617,44 @@ Player::Player(uniapi::App& app, PlayerOptions options) : app_(app), options_(st
 Player::~Player() {
     if (refillTimer_) app_.cancel(refillTimer_);
     session_.reset();
+    if (warmUp_.joinable()) warmUp_.join();
+    for (auto& [type, device] : hardwareDevices_) av_buffer_unref(&device);
     native_.reset();
     avformat_network_deinit();
 }
 
+AVBufferRef* Player::hardwareDevice(int type) {
+    const auto deviceType = static_cast<AVHWDeviceType>(type);
+    if (deviceType == AV_HWDEVICE_TYPE_D3D11VA && native_ && native_->device()) return native_->device();
+    std::lock_guard<std::mutex> lock(hardwareMutex_);
+    auto found = hardwareDevices_.find(type);
+    if (found != hardwareDevices_.end()) return found->second;
+    AVBufferRef* device = nullptr;
+    const int quiet = av_log_get_level();
+    av_log_set_level(AV_LOG_QUIET);  // (no such GPU or driver: said loudly)
+    if (av_hwdevice_ctx_create(&device, deviceType, nullptr, nullptr, 0) < 0) device = nullptr;
+    av_log_set_level(quiet);
+    hardwareDevices_[type] = device;
+    return device;
+}
+
+void Player::warmUpHardware() {
+    // The devices besides the native output's, made while nothing waits for them (a CUDA or
+    // Vulkan device takes a few hundred ms): the first file that needs one opens without that.
+    if (warmUp_.joinable()) return;
+    std::vector<int> types;
+    for (AVHWDeviceType type : HardwareTypes(options_.hwdec)) {
+        if (type == AV_HWDEVICE_TYPE_CUDA || type == AV_HWDEVICE_TYPE_VULKAN) types.push_back(type);
+    }
+    if (types.empty()) return;
+    warmUp_ = std::thread([this, types] {
+        for (int type : types) hardwareDevice(type);
+    });
+}
+
 void Player::configure(int sampleRate, bool norm16) {
     sampleRate_ = std::clamp(sampleRate, 8000, 384000);
+    warmUpHardware();
     norm16_ = norm16;
     configured_ = true;
     uniapi::Stream& audio = app_.stream("audio", kAudioSlotSize, kAudioSlots);
