@@ -76,7 +76,7 @@ body:not(.empty) #welcome { display: none; }
 .logo svg path { fill: var(--accent); stroke: none; }
 #audio-only .logo svg path { fill: none; stroke: var(--accent); }
 
-.center-card h1 { margin: 6px 0 0; font-size: 26px; font-weight: 600; letter-spacing: 0.2px; }
+.center-card h1 { margin: 6px 0 0; font-size: 26px; font-weight: 600; letter-spacing: 0.2px; color: var(--accent); }
 .center-card h2 {
     margin: 10px 0 0;
     font-size: 20px;
@@ -84,6 +84,13 @@ body:not(.empty) #welcome { display: none; }
     overflow-wrap: anywhere;
 }
 .center-card p { margin: 4px 0; color: var(--muted); }
+/* Where a file is dropped: a dotted frame around the line that says so. */
+.center-card .drop {
+    margin-top: 12px;
+    padding: 12px 22px;
+    border: 1.5px dotted rgba(255, 255, 255, 0.34);
+    border-radius: 6px;
+}
 .center-card .hint { margin-top: 18px; font-size: 12px; }
 
 kbd {
