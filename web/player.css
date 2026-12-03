@@ -84,14 +84,27 @@ body:not(.empty) #welcome { display: none; }
     overflow-wrap: anywhere;
 }
 .center-card p { margin: 4px 0; color: var(--muted); }
-/* Where a file is dropped: a dashed frame around the line that says so. */
+/* Where a file is dropped: a dashed frame (as MLVRaw Lab's) around a film icon, the line that
+   says so, and Open for those who would rather choose one. */
 .center-card .drop {
-    margin-top: 12px;
-    padding: 12px 22px;
-    border: 1.5px dashed rgba(255, 255, 255, 0.34);
-    border-radius: 6px;
+    margin-top: 14px;
+    min-width: min(300px, 80vw);
+    padding: 26px 14px;
+    border: 1.5px dashed #363a42;
+    border-radius: 10px;
+    color: var(--muted);
 }
+.center-card .drop svg {
+    width: 30px;
+    height: 30px;
+    fill: none;
+    stroke: #6c727c;
+    stroke-width: 1.8;
+}
+.center-card .drop p { margin: 6px 0 0; }
+.center-card .drop a { color: var(--accent); }
 .center-card .hint { margin-top: 18px; font-size: 12px; }
+.center-card .hint kbd { color: var(--accent); }
 
 kbd {
     display: inline-block;
