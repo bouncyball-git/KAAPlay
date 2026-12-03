@@ -155,13 +155,13 @@ int main() {
     // it the video's shape when a file opens, and again at a right click.)
     options.backgroundColor = "#000000";
     options.titleBar = uniapi::TitleBar::Dark;
-    options.rememberPlacement = "main";
+    // (No rememberPlacement: the window always opens at its smallest size, 1280×720, wherever it
+    // was and however large when it was last closed.)
     options.contextMenu = false;
     options.devTools = devTools;
     options.browserArguments = browserArguments;
     if (!profile.empty()) {
         options.dataDirectory = fs::absolute(fs::u8path(profile)).u8string();
-        options.rememberPlacement.clear();
     }
 
     json selftestInfo = nullptr;
@@ -175,9 +175,8 @@ int main() {
             std::fprintf(stderr, "KAAPlay self-test: can't make the test clips: %s\n", e.what());
             return 2;
         }
-        // Its own profile (settings, storage) and window place, not the user's.
+        // Its own profile (settings, storage), not the user's.
         options.dataDirectory = (fs::u8path(selftest) / "profile").u8string();
-        options.rememberPlacement.clear();
     }
 #endif
 

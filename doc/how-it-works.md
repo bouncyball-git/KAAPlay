@@ -124,8 +124,8 @@ kaaplay [file] [--hwdec=auto|no|d3d11va|dxva2|cuda|vulkan|vaapi|...] [--video=na
 kaaplay --selftest=<folder> | --remote-debugging-port=9222     (the debug build only)
 ```
 
-Files can also be dropped on the window or opened with **O**. The window remembers where it was,
-and fits each video's shape: its picture area takes the video's aspect (as wide as it was, smaller
+Files can also be dropped on the window or opened with **O**. The window always opens at its
+smallest size, 1280×720 (it does not remember its last size or place), and fits each video's shape: its picture area takes the video's aspect (as wide as it was, smaller
 where that wouldn't fit the screen), so there are no bars. It is then resized freely, the picture
 centred in it; a right click gives it the video's shape again. Not in full screen or maximised. It is never smaller
 than 1280×720 (its controls' row needs 1059 px of the width): a video too tall for that gets bars
