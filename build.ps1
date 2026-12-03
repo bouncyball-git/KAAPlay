@@ -2,7 +2,7 @@
 .SYNOPSIS
     Builds KAAPlay (Windows). Actions run in order; with none, it builds.
 
-        .\build.ps1 [clean] [build] [test] [run] [-Debug] [-Uniapi <which>] [-- <arguments for KAAPlay>]
+        .\build.ps1 [clean] [build] [test] [run] [package] [-Debug] [-Uniapi <which>] [-- <arguments for KAAPlay>]
 
     clean   deletes this build's folder
     build   configures (first time: downloads FFmpeg, uniapi, nlohmann/json, the WebView2 SDK) and
@@ -10,6 +10,9 @@
     test    builds, then runs the self-test (kaaplay --selftest, silent) into build\debug\selftest
             and prints its summary; fails if a step did. Debug build only.
     run     builds, then starts KAAPlay with the arguments after --
+    package builds the release, then makes build\KAAPlay-<version>-windows-x64.zip: kaaplay.exe,
+            the FFmpeg DLLs it uses, the Visual C++ runtime, LICENSE.txt (GPL-3.0) and
+            LICENSE-FFmpeg.txt (LGPL-3.0), in one folder: unzipped anywhere, it runs. Release only.
 
     Without -Debug: the release, in build\release. No self-test in it: none of its code, nor its
             switches (--selftest, --remote-debugging-port), and web\ embedded without its
@@ -39,14 +42,15 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         if ($i + 1 -ge $args.Count) { throw '-Uniapi needs a value: a commit, tag or branch (main), or a folder' }
         $Uniapi = [string]$args[++$i]
     } elseif ($runArgs.Count -eq 0 -and $arg -like '-Uniapi:*') { $Uniapi = $arg.Substring(8) }
-    elseif ($runArgs.Count -eq 0 -and $arg -in 'clean', 'build', 'test', 'run') { $Actions += $arg }
+    elseif ($runArgs.Count -eq 0 -and $arg -in 'clean', 'build', 'test', 'run', 'package') { $Actions += $arg }
     elseif ($arg -ne '--') { $runArgs += $arg }
 }
-if ($runArgs.Count -and $Actions -notcontains 'run') { throw "unknown action: $($runArgs[0]) (clean, build, test, run)" }
+if ($runArgs.Count -and $Actions -notcontains 'run') { throw "unknown action: $($runArgs[0]) (clean, build, test, run, package)" }
 if (-not $Actions) { $Actions = @('build') }
 # A folder as its full path (CMake resolves a relative one from the build folder).
 if ($Uniapi -and (Test-Path -LiteralPath $Uniapi -PathType Container)) { $Uniapi = (Resolve-Path -LiteralPath $Uniapi).Path }
 if (-not $Debug -and $Actions -contains 'test') { throw 'The release has no self-test: .\build.ps1 -Debug test' }
+if ($Debug -and $Actions -contains 'package') { throw 'A package is of the release: .\build.ps1 package' }
 
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
@@ -112,6 +116,39 @@ function Invoke-Test {
     if ($process.ExitCode -ne 0) { throw "self-test failed (exit code $($process.ExitCode)); see $folder\report.json" }
 }
 
+# A value of the build folder's CMake cache ($null: none).
+function Get-CacheValue($name) {
+    $line = Select-String -Path (Join-Path $BuildDir 'CMakeCache.txt') -Pattern "^$([regex]::Escape($name)):[A-Z]+=(.*)$" | Select-Object -First 1
+    if ($line) { $line.Matches[0].Groups[1].Value } else { $null }
+}
+
+# The release installed (cmake --install: the program, FFmpeg's DLLs, the Visual C++ runtime) into
+# one folder with the licenses, zipped.
+function Invoke-Package {
+    Invoke-Build
+    $version = Get-CacheValue 'CMAKE_PROJECT_VERSION'
+    $name = "KAAPlay-$version-windows-x64"
+    $stage = Join-Path $BuildDir 'package'
+    $folder = Join-Path $stage $name
+    $zip = Join-Path $Root "build\$name.zip"
+    Step "Package $zip"
+    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+    Run cmake --install $BuildDir --prefix (Join-Path $stage 'install')
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    Copy-Item (Join-Path $stage 'install\bin\*') $folder
+    Copy-Item (Join-Path $Root 'LICENSE') (Join-Path $folder 'LICENSE.txt')
+    # FFmpeg's folder: -DFFMPEG_ROOT's, or the one CMake downloaded (not in the cache).
+    $ffmpegRoot = Get-CacheValue 'FFMPEG_ROOT'
+    if (-not $ffmpegRoot) { $ffmpegRoot = Join-Path $BuildDir '_deps\ffmpeg_prebuilt-src' }
+    $ffmpegLicense = Join-Path $ffmpegRoot 'LICENSE.txt'
+    if (Test-Path $ffmpegLicense) { Copy-Item $ffmpegLicense (Join-Path $folder 'LICENSE-FFmpeg.txt') }
+    else { Write-Host "No FFmpeg LICENSE.txt at ${ffmpegLicense}: add FFmpeg's license by hand" -ForegroundColor Yellow }
+    if (Test-Path $zip) { Remove-Item -Force $zip }
+    Compress-Archive -Path $folder -DestinationPath $zip -CompressionLevel Optimal
+    Get-ChildItem $folder | ForEach-Object { Write-Host ("    {0,-24} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
+    Write-Host ("    -> {0} ({1:N1} MB)" -f $zip, ((Get-Item $zip).Length / 1MB))
+}
+
 foreach ($action in $Actions) {
     switch ($action) {
         'clean' { Step "Clean $BuildDir"; if (Test-Path $BuildDir) { Remove-Item -Recurse -Force $BuildDir } }
@@ -122,6 +159,7 @@ foreach ($action in $Actions) {
             Step "Run KAAPlay $runArgs"
             & (Join-Path $BuildDir 'kaaplay.exe') @runArgs
         }
-        default { throw "unknown action: $action (clean, build, test, run)" }
+        'package' { Invoke-Package }
+        default { throw "unknown action: $action (clean, build, test, run, package)" }
     }
 }

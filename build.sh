@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds KAAPlay on macOS or Linux. Actions run in order; with none, it builds.
 #
-#   ./build.sh [clean] [build] [test] [run] [--clean] [--debug] [--gtk=auto|4|3] [--uniapi=<which>]
+#   ./build.sh [clean] [build] [test] [run] [package] [--clean] [--debug] [--gtk=auto|4|3] [--uniapi=<which>]
 #              [-- <arguments for KAAPlay>]
 #
 #   clean   deletes this build's folder
@@ -10,6 +10,11 @@
 #           for a minute or two, leave it alone) into build/debug/selftest and prints its summary;
 #           fails if a step did. Debug build only.
 #   run     builds, then starts KAAPlay with the arguments after --
+#   package builds the release and packs it with LICENSE.txt (GPL-3.0): macOS
+#           build/KAAPlay-<version>-macos.zip (KAAPlay.app), Linux
+#           build/KAAPlay-<version>-linux-<arch>.tar.gz (bin/, lib/, share/: unpacked into ~/.local or
+#           /usr/local, KAAPlay is in the applications menu). FFmpeg, GTK and WebKitGTK are the
+#           system's, not in it. Release only.
 #
 #   Without --debug: the release, in build/release. No self-test in it: none of its code, nor its
 #           switches (--selftest, --remote-debugging-port), and web/ embedded without its
@@ -47,8 +52,8 @@ while [ $# -gt 0 ]; do
         --clean|-clean) clean_first=1 ;;
         --gtk=*) gtk="${1#*=}" ;;
         --uniapi=*) uniapi="${1#*=}" ;;
-        clean|build|test|run) actions+=("$1") ;;
-        *) echo "unknown argument: $1 (clean, build, test, run, --clean, --debug, --gtk=, --uniapi=; KAAPlay's own after --)" >&2; exit 2 ;;
+        clean|build|test|run|package) actions+=("$1") ;;
+        *) echo "unknown argument: $1 (clean, build, test, run, package, --clean, --debug, --gtk=, --uniapi=; KAAPlay's own after --)" >&2; exit 2 ;;
     esac
     shift
 done
@@ -60,6 +65,9 @@ build_dir="$root/build/$(echo "$config" | tr '[:upper:]' '[:lower:]')"
 for action in "${actions[@]}"; do
     if [ $debug -eq 0 ] && [ "$action" = test ]; then
         echo "The release has no self-test: ./build.sh --debug test" >&2; exit 2
+    fi
+    if [ $debug -eq 1 ] && [ "$action" = package ]; then
+        echo "A package is of the release: ./build.sh package" >&2; exit 2
     fi
 done
 # A folder as its full path (CMake resolves a relative one from the build folder).
@@ -122,9 +130,36 @@ do_test() {
     fi
 }
 
+# The release installed (cmake --install) into one folder with the license, archived.
+do_package() {
+    do_build
+    local version stage
+    version="$(grep -m1 '^CMAKE_PROJECT_VERSION:' "$build_dir/CMakeCache.txt" | cut -d= -f2)"
+    stage="$build_dir/package"
+    rm -rf "$stage"
+    if [ "$(uname)" = Darwin ]; then
+        local name="KAAPlay-$version-macos"
+        step "Package $root/build/$name.zip"
+        cmake --install "$build_dir" --prefix "$stage/$name"
+        cp "$root/LICENSE" "$stage/$name/LICENSE.txt"
+        rm -f "$root/build/$name.zip"
+        ditto -c -k --keepParent "$stage/$name" "$root/build/$name.zip"
+        echo "    -> $root/build/$name.zip"
+    else
+        local name="KAAPlay-$version-linux-$(uname -m)"
+        step "Package $root/build/$name.tar.gz"
+        cmake --install "$build_dir" --prefix "$stage/$name"
+        mkdir -p "$stage/$name/share/doc/kaaplay"
+        cp "$root/LICENSE" "$stage/$name/share/doc/kaaplay/LICENSE.txt"
+        tar -C "$stage" -czf "$root/build/$name.tar.gz" "$name"
+        echo "    -> $root/build/$name.tar.gz"
+    fi
+}
+
 for action in "${actions[@]}"; do
     case "$action" in
         clean) step "Clean $build_dir"; rm -rf "$build_dir" ;;
+        package) do_package ;;
         build) do_build ;;
         test) do_test ;;
         run)

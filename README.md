@@ -45,15 +45,21 @@ cd KAAPlay
 .\build.ps1 run                   # and starts it
 ```
 
-To install it somewhere, with the FFmpeg libraries it needs beside it:
+To hand it out, or take it to another PC, pack it into one zip:
+
+```powershell
+.\build.ps1 package               # -> build\KAAPlay-<version>-windows-x64.zip (~70 MB)
+```
+
+The zip holds one folder: `kaaplay.exe`, the FFmpeg libraries it uses, the Visual C++ runtime, and
+the licenses (KAAPlay's GPL-3.0, FFmpeg's LGPL-3.0). Unzip it anywhere and run `kaaplay.exe`:
+nothing to install.
+
+Or install it into a folder of your choice (the same files, in its `bin`):
 
 ```powershell
 cmake --install build\release --prefix "$env:LOCALAPPDATA\Programs\KAAPlay"   # -> ...\KAAPlay\bin\kaaplay.exe
 ```
-
-To take KAAPlay to another PC, copy that `bin` folder. A PC without the
-[Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
-needs it installed first.
 
 ### macOS and Linux
 
@@ -75,6 +81,7 @@ git clone https://github.com/bouncyball-git/KAAPlay.git
 cd KAAPlay
 ./build.sh                                        # builds build/release/kaaplay
 ./build.sh run                                    # and starts it
+./build.sh package                                # macOS: build/KAAPlay-<version>-macos.zip (KAAPlay.app); Linux: a .tar.gz
 cmake --install build/release --prefix ~/.local   # Linux: in the applications menu
 cmake --install build/release --prefix ~/Applications   # macOS: KAAPlay.app
 ```
