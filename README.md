@@ -1,12 +1,15 @@
-<p align="center"><img src="web/snake.svg" width="160" alt="KAAPlay"></p>
+<img src="web/snake.svg" width="190" align="left" alt="">
 
-<h1 align="center">KAAPlay</h1>
-
-<p align="center"><em>Dedicated to KAA</em></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="doc/title-dark.svg">
+  <img src="doc/title-light.svg" width="300" alt="KAAPlay, dedicated to KAA">
+</picture>
 
 KAAPlay is a video player. It plays nearly any video or audio file (FFmpeg decodes it), on the
 GPU where the GPU can, and draws the picture straight from the GPU under a light, modern
 interface (a web page, through [uniapi](https://github.com/bouncyball-git/uniapi)).
+
+<br clear="left">
 
 ![KAAPlay playing a video](doc/screenshot.jpg)
 

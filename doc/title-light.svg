@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 92" width="300" height="92">
+  <!-- The README's title beside the snake: KAAPlay and "Dedicated to KAA", in GitHub's light
+       theme's colours (a heading there would draw its line through the snake). -->
+  <text x="0" y="50" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="48" font-weight="600" fill="#1f2328">KAAPlay</text>
+  <text x="2" y="83" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif" font-size="19" font-style="italic" fill="#59636e">Dedicated to KAA</text>
+</svg>
