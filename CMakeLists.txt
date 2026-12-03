@@ -1,4 +1,13 @@
 cmake_minimum_required(VERSION 3.20)
+# The oldest macOS KAAPlay runs on (ignored elsewhere): 14, Sonoma, uniapi's oldest (its web data
+# store by identifier; the page needs no newer WebKit than 14's). Before project(): the compilers
+# take it from there, and the app's Info.plist (LSMinimumSystemVersion) from this. Only with an
+# FFmpeg of KAAPlay's own (FFMPEG_ROOT: build.sh package): Homebrew's is built for the Mac it is
+# on, and a build linking it runs there only (the linker would say so at each link).
+# (Forced when empty: a first configure on macOS leaves it empty in the cache.)
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET AND FFMPEG_ROOT)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Oldest macOS KAAPlay runs on (14 or later)" FORCE)
+endif()
 project(KAAPlay VERSION 1.0.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -72,6 +81,19 @@ if(WIN32)
     endforeach()
     file(GLOB KAAPLAY_FFMPEG_DLLS "${FFMPEG_ROOT}/bin/*.dll")
     list(FILTER KAAPLAY_FFMPEG_DLLS EXCLUDE REGEX "avdevice")  # (devices: KAAPlay doesn't use them)
+elseif(APPLE AND FFMPEG_ROOT)
+    # The FFmpeg cmake/ffmpeg-macos.sh builds (build.sh package): universal, LGPL, for the oldest
+    # macOS. Its dylibs go into the app (Contents/Frameworks), found there through the rpath.
+    if(NOT EXISTS "${FFMPEG_ROOT}/include/libavcodec/avcodec.h")
+        message(FATAL_ERROR "FFMPEG_ROOT (${FFMPEG_ROOT}) has no include/libavcodec/avcodec.h")
+    endif()
+    add_library(kaaplay_ffmpeg INTERFACE)
+    target_include_directories(kaaplay_ffmpeg SYSTEM INTERFACE "${FFMPEG_ROOT}/include")
+    foreach(lib ${KAAPLAY_FFMPEG_LIBS})
+        target_link_libraries(kaaplay_ffmpeg INTERFACE "${FFMPEG_ROOT}/lib/lib${lib}.dylib")
+    endforeach()
+    # Each library once, as its install name (lib<name>.<major>.dylib); dav1d's with them.
+    file(GLOB KAAPLAY_FFMPEG_DYLIBS "${FFMPEG_ROOT}/lib/lib*.*.dylib")
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavfilter libavutil libswscale libswresample)
@@ -172,5 +194,14 @@ if(MSVC)
     include(InstallRequiredSystemLibraries)
     list(FILTER CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS INCLUDE REGEX "/(msvcp140|vcruntime140|vcruntime140_1)\\.dll$")
     install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION bin)
+endif()
+if(APPLE AND KAAPLAY_FFMPEG_DYLIBS)
+    # FFmpeg's dylibs: from FFMPEG_ROOT in the build folder, from the app's Frameworks installed;
+    # their licenses and source in Resources/Licenses. Before uniapi_install, whose signature seals
+    # the bundle as it is then.
+    set_target_properties(kaaplay PROPERTIES BUILD_RPATH "${FFMPEG_ROOT}/lib"
+                                             INSTALL_RPATH "@executable_path/../Frameworks")
+    install(FILES ${KAAPLAY_FFMPEG_DYLIBS} DESTINATION "KAAPlay.app/Contents/Frameworks")
+    install(DIRECTORY "${FFMPEG_ROOT}/licenses/" DESTINATION "KAAPlay.app/Contents/Resources/Licenses")
 endif()
 uniapi_install(kaaplay NAME "KAAPlay" ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/kaaplay.svg")

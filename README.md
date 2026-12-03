@@ -83,9 +83,22 @@ git clone https://github.com/bouncyball-git/KAAPlay.git
 cd KAAPlay
 ./build.sh                                        # builds build/release/kaaplay
 ./build.sh run                                    # and starts it
-./build.sh package                                # macOS: build/KAAPlay-<version>-macos.zip (KAAPlay.app); Linux: a .tar.gz
+./build.sh package                                # macOS: build/KAAPlay-<version>-macos.dmg; Linux: a .tar.gz
 cmake --install build/release --prefix ~/.local   # Linux: in the applications menu
 cmake --install build/release --prefix ~/Applications   # macOS: KAAPlay.app
+```
+
+The macOS package is a disk image (~21 MB) holding KAAPlay.app for macOS 14 (Sonoma) or newer, on
+Apple silicon and Intel alike, with FFmpeg inside it: the app runs on Macs without Homebrew. That
+FFmpeg is built from source the first time (`cmake/ffmpeg-macos.sh`, a few minutes, into
+`build/ffmpeg-macos`; it needs `brew install nasm meson`): LGPL, with dav1d for AV1, and only
+what KAAPlay uses. The app is signed ad hoc, so a Mac that downloaded it asks before opening it
+the first time (System Settings → Privacy & Security → Open Anyway). With an Apple Developer ID
+it is signed and notarized instead, and opens like any other:
+
+```sh
+KAAPLAY_SIGN_IDENTITY="Developer ID Application: <name> (<team>)" \
+KAAPLAY_NOTARY_PROFILE=<profile saved by xcrun notarytool store-credentials> ./build.sh package
 ```
 
 On macOS and Linux the page draws the picture (the native drawing and HDR10 are Windows-only so
@@ -97,7 +110,8 @@ far), and KAAPlay hasn't been tried there yet.
 building it in other ways (the debug build, another uniapi); its self-test.
 
 KAAPlay uses [FFmpeg](https://ffmpeg.org/) (LGPL; on Windows the builds of
-[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), as shared libraries) and
+[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), as shared libraries; in the macOS
+package its own build, with [dav1d](https://code.videolan.org/videolan/dav1d) (BSD)) and
 [uniapi](https://github.com/bouncyball-git/uniapi) (Apache-2.0).
 
 ## License

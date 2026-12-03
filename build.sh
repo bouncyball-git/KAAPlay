@@ -10,11 +10,17 @@
 #           for a minute or two, leave it alone) into build/debug/selftest and prints its summary;
 #           fails if a step did. Debug build only.
 #   run     builds, then starts KAAPlay with the arguments after --
-#   package builds the release and packs it with LICENSE.txt (GPL-3.0): macOS
-#           build/KAAPlay-<version>-macos.zip (KAAPlay.app), Linux
-#           build/KAAPlay-<version>-linux-<arch>.tar.gz (bin/, lib/, share/: unpacked into ~/.local or
-#           /usr/local, KAAPlay is in the applications menu). FFmpeg, GTK and WebKitGTK are the
-#           system's, not in it. Release only.
+#   package builds the release and packs it with LICENSE.txt (GPL-3.0). Release only.
+#           macOS: build/KAAPlay-<version>-macos.dmg, KAAPlay.app for macOS 14+ on Apple silicon
+#           and Intel, FFmpeg in it (cmake/ffmpeg-macos.sh builds it once, LGPL, into
+#           build/ffmpeg-macos: a few minutes). Built in a folder of its own, build/package (every
+#           action of the same call uses it: ./build.sh package run starts that app). Signed
+#           ad hoc, or with KAAPLAY_SIGN_IDENTITY (a Developer ID Application certificate's name in
+#           the keychain); then notarized too with KAAPLAY_NOTARY_PROFILE (a profile
+#           xcrun notarytool store-credentials saved).
+#           Linux: build/KAAPlay-<version>-linux-<arch>.tar.gz (bin/, lib/, share/: unpacked into
+#           ~/.local or /usr/local, KAAPlay is in the applications menu). FFmpeg, GTK and
+#           WebKitGTK are the system's, not in it.
 #
 #   Without --debug: the release, in build/release. No self-test in it: none of its code, nor its
 #           switches (--selftest, --remote-debugging-port), and web/ embedded without its
@@ -30,7 +36,7 @@
 #
 # Needs CMake 3.20+, a C++17 compiler, pkg-config and FFmpeg's development files (Ninja is used
 # when it is there):
-#   macOS (Homebrew)   brew install cmake ninja pkg-config ffmpeg
+#   macOS (Homebrew)   brew install cmake ninja pkg-config ffmpeg   (package: and nasm meson)
 #   Arch, Manjaro      sudo pacman -S cmake ninja pkgconf ffmpeg gtk4 webkitgtk-6.0
 #   Debian, Ubuntu     sudo apt install cmake ninja-build pkg-config libavformat-dev libavcodec-dev
 #                      libavfilter-dev libavutil-dev libswscale-dev libswresample-dev
@@ -62,6 +68,13 @@ done
 config=Release
 [ $debug -eq 1 ] && config=Debug
 build_dir="$root/build/$(echo "$config" | tr '[:upper:]' '[:lower:]')"
+# macOS packages: their own folder, universal, with the FFmpeg they carry.
+mac_package=0
+if [ "$(uname)" = Darwin ] && [[ " ${actions[*]} " == *" package "* ]]; then
+    mac_package=1
+    build_dir="$root/build/package"
+fi
+ffmpeg_macos="$root/build/ffmpeg-macos"
 for action in "${actions[@]}"; do
     if [ $debug -eq 0 ] && [ "$action" = test ]; then
         echo "The release has no self-test: ./build.sh --debug test" >&2; exit 2
@@ -88,7 +101,11 @@ do_build() {
     # behind, without them); again when another uniapi is asked for than the folder has, and every
     # time for a branch or tag (fetched again: main's newest). A pinned commit or a folder needs
     # no more.
-    local again=0
+    local again=0 package_args=()
+    if [ $mac_package -eq 1 ]; then
+        "$root/cmake/ffmpeg-macos.sh" "$ffmpeg_macos"  # (once: nothing to do after)
+        package_args=(-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DFFMPEG_ROOT="$ffmpeg_macos")
+    fi
     [ "$(configured_uniapi)" != "$uniapi" ] && again=1
     if [ -n "$uniapi" ] && [ ! -d "$uniapi" ] && ! [[ "$uniapi" =~ ^[0-9a-fA-F]{40}$ ]]; then again=1; fi
     if { [ ! -f "$build_dir/build.ninja" ] && [ ! -f "$build_dir/Makefile" ]; } || [ $again -eq 1 ]; then
@@ -97,7 +114,8 @@ do_build() {
         [ "$(uname)" = Linux ] && extra=(-DUNIAPI_GTK="$gtk")
         step "Configure ($config, $([ $debug -eq 1 ] && echo 'with the self-test' || echo 'no self-test'); uniapi: ${uniapi:-the pinned commit}) in $build_dir"
         cmake -S "$root" -B "$build_dir" ${generator[@]+"${generator[@]}"} -DCMAKE_BUILD_TYPE="$config" \
-            -DKAAPLAY_TESTS=$tests -DKAAPLAY_UNIAPI="$uniapi" ${extra[@]+"${extra[@]}"}
+            -DKAAPLAY_TESTS=$tests -DKAAPLAY_UNIAPI="$uniapi" ${extra[@]+"${extra[@]}"} \
+            ${package_args[@]+"${package_args[@]}"}
     fi
     step "Build ($config)"
     cmake --build "$build_dir" --parallel
@@ -138,13 +156,31 @@ do_package() {
     stage="$build_dir/package"
     rm -rf "$stage"
     if [ "$(uname)" = Darwin ]; then
-        local name="KAAPlay-$version-macos"
-        step "Package $root/build/$name.zip"
-        cmake --install "$build_dir" --prefix "$stage/$name"
-        cp "$root/LICENSE" "$stage/$name/LICENSE.txt"
-        rm -f "$root/build/$name.zip"
-        ditto -c -k --keepParent "$stage/$name" "$root/build/$name.zip"
-        echo "    -> $root/build/$name.zip"
+        local name="KAAPlay-$version-macos" app identity="${KAAPLAY_SIGN_IDENTITY:--}"
+        local dmg="$root/build/$name.dmg" sign=(codesign --force --sign "$identity")
+        app="$stage/KAAPlay.app"
+        step "Package $dmg"
+        cmake --install "$build_dir" --prefix "$stage"
+        # The dylibs first, then the app around them. A Developer ID: the hardened runtime and a
+        # secure timestamp too, as notarization asks.
+        [ "$identity" != - ] && sign+=(--options runtime --timestamp)
+        step "Sign ($([ "$identity" = - ] && echo 'ad hoc' || echo "$identity"))"
+        "${sign[@]}" "$app"/Contents/Frameworks/*.dylib
+        "${sign[@]}" "$app"
+        codesign --verify --strict --deep "$app"
+        cp "$root/LICENSE" "$stage/LICENSE.txt"
+        ln -s /Applications "$stage/Applications"  # (dragged onto: installed)
+        rm -f "$dmg"
+        hdiutil create -quiet -volname "KAAPlay $version" -srcfolder "$stage" -fs HFS+ -format UDZO "$dmg"
+        if [ "$identity" != - ]; then
+            codesign --sign "$identity" --timestamp "$dmg"
+            if [ -n "${KAAPLAY_NOTARY_PROFILE:-}" ]; then
+                step "Notarize (profile $KAAPLAY_NOTARY_PROFILE)"
+                xcrun notarytool submit "$dmg" --keychain-profile "$KAAPLAY_NOTARY_PROFILE" --wait
+                xcrun stapler staple "$dmg"
+            fi
+        fi
+        echo "    -> $dmg"
     else
         local name="KAAPlay-$version-linux-$(uname -m)"
         step "Package $root/build/$name.tar.gz"
