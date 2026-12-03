@@ -92,10 +92,10 @@ void BlendOver(uint8_t* under, const uint8_t* over, int width, int height) {
     }
 }
 
-// The window's smallest page area, logical pixels: the controls' row fits across it (see main), and
-// the opening screen above the controls.
-constexpr int kMinWidth = 1280;
-constexpr int kMinHeight = 720;
+// The window's smallest page area, logical pixels, 16:9, and its size at the start: the controls'
+// row fits across it (see main), and the opening screen above the controls.
+constexpr int kMinWidth = 960;
+constexpr int kMinHeight = 540;
 
 bool WriteFile(const std::string& path, const void* data, size_t size, std::string& error) {
     std::ofstream out(fs::u8path(path), std::ios::binary | std::ios::trunc);
@@ -144,18 +144,20 @@ int main() {
 
     uniapi::AppOptions options;
     options.title = "KAAPlay";
-    options.width = 1280;
-    options.height = 720;
-    // No smaller than 1280×720, its size at the start. The controls' row (its buttons, the timecode,
-    // the speed and the volume with their meters) needs 1059 px of that width (the self-test checks
-    // that it fits); the opening screen, with the controls shown over it, about 480 of the height.
+    options.width = kMinWidth;
+    options.height = kMinHeight;
+    // No smaller than 960×540, its size at the start. The controls' row (its buttons, the timecode,
+    // the speed and the volume with their meters) needs 1059 px as it is drawn in a window that
+    // wide; narrower than 1100 the page draws it closer (body.compact), about 910 px, which the
+    // self-test checks against this width. The opening screen, with the controls shown over it,
+    // needs about 480 of the height.
     options.minWidth = kMinWidth;
     options.minHeight = kMinHeight;
     // (No keepAspectRatio: the window is resized freely, the picture centred in it; fitWindow gives
-    // it the video's shape when a file opens, and again at a right click.)
+    // it the video's shape when a file opens, and again at W.)
     options.backgroundColor = "#000000";
     options.titleBar = uniapi::TitleBar::Dark;
-    // (No rememberPlacement: the window always opens at its smallest size, 1280×720, wherever it
+    // (No rememberPlacement: the window always opens at its smallest size, 960×540, wherever it
     // was and however large when it was last closed.)
     options.contextMenu = false;
     options.devTools = devTools;

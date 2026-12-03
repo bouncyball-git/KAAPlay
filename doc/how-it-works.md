@@ -125,10 +125,10 @@ kaaplay --selftest=<folder> | --remote-debugging-port=9222     (the debug build 
 ```
 
 Files can also be dropped on the window or opened with **O**. The window always opens at its
-smallest size, 1280×720 (it does not remember its last size or place), and fits each video's shape: its picture area takes the video's aspect (as wide as it was, smaller
+smallest size, 960×540 (it does not remember its last size or place), and fits each video's shape: its picture area takes the video's aspect (as wide as it was, smaller
 where that wouldn't fit the screen), so there are no bars. It is then resized freely, the picture
-centred in it; a right click gives it the video's shape again. Not in full screen or maximised. It is never smaller
-than 1280×720 (its controls' row needs 1059 px of the width): a video too tall for that gets bars
+centred in it; **W** gives it the video's shape again. Not in full screen or maximised. It is never smaller
+than 960×540 (its controls' row is drawn closer in a window narrower than 1100 px, to fit): a video too tall for that gets bars
 beside it, one too wide a wider window where the screen has room, else bars above and below.
 The transport is |< [ < ▶ > ] >|, as in MLVRaw Lab: previous clip in the folder, set the in point,
 one frame back, play, one frame on, set the out point, next clip (a point set lights its button
@@ -155,10 +155,11 @@ it, the right below. The settings button (gear) has the audio and subtitle track
 | - / = / Backspace | slower / faster / normal speed (the speed wheel's steps) |
 | [ / ] / \ | in point / out point (plays round between them) / clear (or double-click [ or ]) |
 | R | repeat: at the end, play again from the start (or the in point) |
+| W | the window in the video's shape again, after it was resized |
 | A / C | next audio track / next subtitles (and off) |
 | ↑ / ↓ | volume (the mouse wheel too, beside the picture) |
 | mouse wheel on the picture | zoom in / out around the pointer (2^¼ a notch), stopping at the fit and at 1:1 on the way past; up to 800 % |
-| right click on the picture | fit ↔ 1:1 (one video pixel per screen pixel), the clicked point staying under the pointer; and the window takes the video's shape again (also from a right click on the bars beside the picture) |
+| right click on the picture | fit ↔ 1:1 (one video pixel per screen pixel), the clicked point staying under the pointer |
 | drag the picture | moves a picture larger than the window (the hand cursor) |
 | M | mute |
 | F, double click | full screen (Esc leaves it) |

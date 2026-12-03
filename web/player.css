@@ -269,6 +269,13 @@ body.fullscreen #fullscreen .i-exit { display: block; }
     background: var(--text);
 }
 
+/* A window narrower than 1100 px (down to its narrowest, 960): the row drawn closer, so that all
+   of it still fits. body.compact is set as the window is laid out (player.js: layout). */
+body.compact button.icon { width: 32px; }
+body.compact #time { margin-left: 6px; font-size: 12px; }
+body.compact .speed { width: 64px; margin: -4px 8px; }
+body.compact .volume .level, body.compact .meter, body.compact .fader, body.compact #volume { width: 110px; }
+
 /* --- Seek bar --- */
 
 #seek {

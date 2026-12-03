@@ -847,8 +847,11 @@ export async function runSelfTest(k, config) {
         const gapCentre = (time.right + mute.left) / 2;
         check(Math.abs((speed.left + speed.right) / 2 - gapCentre) < 2, 'the speed centred between the time and the mute button', { ...layout, gapCentre });
         check(wheel.height <= 9.5, 'the speed wheel is slim', layout);
-        // The window's narrowest (C++'s minWidth) still holds the whole row.
+        // The window's narrowest (C++'s minWidth) still holds the whole row, drawn closer as it is
+        // in a window narrower than 1100 px (body.compact).
         k.setLoopPoint('in', 1);
+        const compact = document.body.classList.contains('compact');
+        document.body.classList.add('compact');
         await sleep(30);
         const row = document.querySelector('#controls .row');
         const rowStyle = getComputedStyle(row);
@@ -863,6 +866,7 @@ export async function runSelfTest(k, config) {
             parts++;
         }
         needed += (parseFloat(rowStyle.columnGap) || 0) * (parts - 1);
+        document.body.classList.toggle('compact', compact);
         k.clearLoop();
         check(needed <= state.config.minWidth, 'the narrowest window holds the controls', { needed: Math.ceil(needed), minWidth: state.config.minWidth });
         const order = [...document.querySelectorAll('#controls .row > button, #controls .row > .volume')].map((e) => e.id || e.className);
@@ -969,7 +973,7 @@ export async function runSelfTest(k, config) {
         check(Math.abs(rect().height - fitted.height) < 1, 'right click again: fitted', { now: size(rect()) });
 
         // The window in another shape than the video's (resized freely): the picture centred in
-        // it, bars beside or above; a right click on a bar gives the window the video's shape again.
+        // it, bars beside or above; W gives the window the video's shape again.
         const shape = () => window.innerWidth / window.innerHeight;
         await app.native.fitWindow(4 / 3);
         await waitFor(() => Math.abs(shape() - 4 / 3) < 0.02, 4000, 'the window in 4:3');
@@ -980,12 +984,15 @@ export async function runSelfTest(k, config) {
               && Math.abs((loose.top + loose.bottom) - (around.top + around.bottom)) < 2 && loose.top - around.top > 10,
               'a 4:3 window: the 16:9 picture keeps its shape, centred, bars above and below',
               { picture: size(loose), stage: size(around) });
-        stage.dispatchEvent(new MouseEvent('contextmenu', { clientX: around.left + around.width / 2, clientY: around.top + 3,
-                                                            button: 2, bubbles: true, cancelable: true }));
+        rightClick(middle(rect()));
+        rightClick(middle(rect()));
+        await sleep(300);
+        check(Math.abs(shape() - 4 / 3) < 0.02, 'right clicks (1:1 and back) leave the window as it is', { shape: shape() });
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true, cancelable: true }));
         await waitFor(() => Math.abs(shape() - 16 / 9) < 0.02, 4000, 'the window in the video\'s shape again');
         await sleep(100);
         check(Math.abs(rect().height - stage.getBoundingClientRect().height) < 2,
-              'a right click on a bar: the window fitted, the picture filling it', { now: size(rect()) });
+              'W: the window fitted, the picture filling it', { now: size(rect()) });
 
         for (let i = 0; i < 20 && rect().width < room.w * 2; i++) wheel(-100, middle(rect()));
         const zoomed = rect();

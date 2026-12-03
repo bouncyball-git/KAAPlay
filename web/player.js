@@ -987,6 +987,7 @@ function layout() {
         host.renderer.draw();
     }
     stage.classList.toggle('pannable', !view.fit && (w > width + 0.5 || h > height + 0.5));
+    document.body.classList.toggle('compact', width < 1100);  // (player.css: the controls' row drawn closer)
     sendVideoRect();
     const placed = `${x},${y},${w},${h}`;
     if (placed !== lastPlaced) {
@@ -1106,7 +1107,7 @@ function timecode(seconds) {
 
 // The window fitted to the video's shape (src/main.cpp: fitWindow), once for each file and shape:
 // so there are no bars beside or above the picture. It is then resized freely, the picture centred
-// in it; a right click fits it again (`again`).
+// in it; W fits it again (`again`).
 let fittedTo = '';
 function fitWindow(again = false) {
     if (!state.info || !hasVideo()) return;
@@ -1458,13 +1459,12 @@ $('stage').addEventListener('wheel', (event) => {
     toast(volumeText(state.volume));
 }, { passive: false });
 // A right click on the picture: fitted to 1:1 (the clicked point stays under the cursor), anything
-// else back to fitted. And, there or on the bars beside it, the window takes the video's shape
-// again, after it was resized. No context menu.
+// else back to fitted. No context menu. (The window itself is left as it is: W fits it.)
 $('stage').addEventListener('contextmenu', (event) => {
     if (!hasVideo() || event.target.closest('.panel')) return;
     event.preventDefault();
-    if (onPicture(event)) setZoom(view.fit ? 1 : null, event.clientX, event.clientY);
-    fitWindow(true);
+    if (!onPicture(event)) return;
+    setZoom(view.fit ? 1 : null, event.clientX, event.clientY);
 });
 // A picture larger than the window is dragged around (the hand cursor; the closed hand while
 // dragging). A move of a few pixels makes it a drag, not a click. (Listened to on the stage: the
@@ -1550,6 +1550,7 @@ document.addEventListener('keydown', (event) => {
         case ']': handled(); setLoopPoint('out'); break;
         case '\\': handled(); clearLoop(); toast('In and out cleared'); break;
         case 'r': case 'R': handled(); toggleRepeat(); break;
+        case 'w': case 'W': handled(); fitWindow(true); break;  // the window in the video's shape again
         case 'n': case 'N': case 'MediaTrackNext': handled(); openNeighbour(1); break;
         case 'p': case 'P': case 'MediaTrackPrevious': handled(); openNeighbour(-1); break;
         case 'a': case 'A': handled(); cycleAudio(); break;
