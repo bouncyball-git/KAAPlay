@@ -814,6 +814,16 @@ export async function runSelfTest(k, config) {
         await sleep(50);
         const shown = { current: document.getElementById('current').textContent, duration: document.getElementById('duration').textContent };
         check(shown.current === '00:00:05:05' && /^00:00:0[78]:\d\d$/.test(shown.duration), 'the timecode HH:MM:SS:FF', shown);
+        // No control keeps the focus (the keys stay the player's), and Tab selects none.
+        const focused = [];
+        for (const control of document.querySelectorAll('#controls button, #controls input, #seek')) {
+            control.focus();
+            if (document.activeElement === control) focused.push(control.id);
+        }
+        check(focused.length === 0, 'no control takes the focus', focused);
+        const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+        document.dispatchEvent(tab);
+        check(tab.defaultPrevented, 'Tab selects nothing');
         const box = (id) => document.getElementById(id).getBoundingClientRect();
         const left = box('meter-left');
         const right = box('meter-right');

@@ -1482,7 +1482,17 @@ $('stage').addEventListener('contextmenu', (event) => {
 document.addEventListener('dragover', (event) => event.preventDefault());
 document.addEventListener('drop', (event) => event.preventDefault());
 
+// No button or control ever has the focus: the keys are the player's own (Space plays, the arrows
+// seek and set the volume), and a control that had it would take them for itself (Space pressing
+// the button clicked last, the arrows moving the fader). Tab selects nothing, and a control that
+// a click would focus gives the focus up at once (a drag on the fader goes on without it). The
+// About box alone keeps it: a dialog, with nothing in it to press.
+document.addEventListener('focusin', (event) => {
+    if (event.target !== $('about') && event.target instanceof HTMLElement) event.target.blur();
+});
+
 document.addEventListener('keydown', (event) => {
+    if (event.key === 'Tab') { event.preventDefault(); return; }
     if (event.target instanceof HTMLInputElement && event.target.type !== 'range') return;
     if (event.altKey || event.metaKey) return;
     const key = event.key;
