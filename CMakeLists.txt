@@ -164,9 +164,13 @@ if(WIN32 AND KAAPLAY_FFMPEG_DLLS)
 endif()
 if(MSVC)
     # The Visual C++ runtime beside the program when installed (build.ps1 package's zip): it then
-    # runs on a PC without the redistributable. (The UCRT is Windows 10's own.)
-    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
+    # runs on a PC without the redistributable. Only the three DLLs kaaplay.exe loads, not the
+    # whole set CMake knows (concrt140, msvcp140_1, _2, _atomic_wait, _codecvt_ids: nothing here
+    # loads them; FFmpeg's DLLs are MinGW's and need none of it). The UCRT is Windows 10's own.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
     set(CMAKE_INSTALL_UCRT_LIBRARIES OFF)
     include(InstallRequiredSystemLibraries)
+    list(FILTER CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS INCLUDE REGEX "/(msvcp140|vcruntime140|vcruntime140_1)\\.dll$")
+    install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION bin)
 endif()
 uniapi_install(kaaplay NAME "KAAPlay" ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/kaaplay.svg")

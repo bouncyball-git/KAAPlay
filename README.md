@@ -48,12 +48,14 @@ cd KAAPlay
 To hand it out, or take it to another PC, pack it into one zip:
 
 ```powershell
-.\build.ps1 package               # -> build\KAAPlay-<version>-windows-x64.zip (~70 MB)
+.\build.ps1 package               # -> build\KAAPlay-<version>-windows-x64.zip (~57 MB)
 ```
 
 The zip holds one folder: `kaaplay.exe`, the FFmpeg libraries it uses, the Visual C++ runtime, and
 the licenses (KAAPlay's GPL-3.0, FFmpeg's LGPL-3.0). Unzip it anywhere and run `kaaplay.exe`:
-nothing to install.
+nothing to install. `kaaplay.exe` and the FFmpeg libraries are packed with
+[UPX](https://upx.github.io/) (its latest release, downloaded once): the folder is 58 MB instead
+of 157 MB.
 
 Or install it into a folder of your choice (the same files, in its `bin`):
 

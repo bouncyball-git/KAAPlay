@@ -12,7 +12,9 @@
     run     builds, then starts KAAPlay with the arguments after --
     package builds the release, then makes build\KAAPlay-<version>-windows-x64.zip: kaaplay.exe,
             the FFmpeg DLLs it uses, the Visual C++ runtime, LICENSE.txt (GPL-3.0) and
-            LICENSE-FFmpeg.txt (LGPL-3.0), in one folder: unzipped anywhere, it runs. Release only.
+            LICENSE-FFmpeg.txt (LGPL-3.0), in one folder: unzipped anywhere, it runs. kaaplay.exe
+            and the FFmpeg DLLs are packed with UPX (its latest release, downloaded once into
+            build\tools; the runtime's Microsoft-signed DLLs are left as they are). Release only.
 
     Without -Debug: the release, in build\release. No self-test in it: none of its code, nor its
             switches (--selftest, --remote-debugging-port), and web\ embedded without its
@@ -122,8 +124,38 @@ function Get-CacheValue($name) {
     if ($line) { $line.Matches[0].Groups[1].Value } else { $null }
 }
 
+# UPX's latest release (asked of GitHub, downloaded once into build\tools\upx-<version>); offline,
+# the newest already there, else one on PATH.
+function Get-Upx {
+    $tools = Join-Path $Root 'build\tools'
+    try {
+        $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/upx/upx/releases/latest' -TimeoutSec 15
+        $version = $release.tag_name.TrimStart('v')
+        $exe = Join-Path $tools "upx-$version-win64\upx.exe"
+        if (-not (Test-Path $exe)) {
+            $asset = $release.assets | Where-Object { $_.name -eq "upx-$version-win64.zip" } | Select-Object -First 1
+            if (-not $asset) { throw "no win64 build in UPX $version" }
+            Step "Download UPX $version"
+            New-Item -ItemType Directory -Force $tools | Out-Null
+            $zip = Join-Path $tools $asset.name
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip
+            Expand-Archive $zip -DestinationPath $tools -Force
+            Remove-Item $zip
+        }
+        if (Test-Path $exe) { return $exe }
+    } catch {
+        Write-Host "UPX's latest release not reached ($($_.Exception.Message)): using one already here" -ForegroundColor Yellow
+    }
+    $cached = Get-ChildItem (Join-Path $tools 'upx-*-win64\upx.exe') -ErrorAction SilentlyContinue |
+        Sort-Object { [version]($_.Directory.Name -replace '^upx-|-win64$') } | Select-Object -Last 1
+    if ($cached) { return $cached.FullName }
+    $onPath = Get-Command upx -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    throw 'No UPX: neither its latest release (offline?) nor one in build\tools or on PATH'
+}
+
 # The release installed (cmake --install: the program, FFmpeg's DLLs, the Visual C++ runtime) into
-# one folder with the licenses, zipped.
+# one folder with the licenses, kaaplay.exe and FFmpeg's DLLs packed with UPX, zipped.
 function Invoke-Package {
     Invoke-Build
     $version = Get-CacheValue 'CMAKE_PROJECT_VERSION'
@@ -143,6 +175,15 @@ function Invoke-Package {
     $ffmpegLicense = Join-Path $ffmpegRoot 'LICENSE.txt'
     if (Test-Path $ffmpegLicense) { Copy-Item $ffmpegLicense (Join-Path $folder 'LICENSE-FFmpeg.txt') }
     else { Write-Host "No FFmpeg LICENSE.txt at ${ffmpegLicense}: add FFmpeg's license by hand" -ForegroundColor Yellow }
+    # UPX at its default level (--best takes four times as long for 2 % less), the files side by
+    # side; not the Visual C++ runtime's DLLs (Microsoft-signed: packing undoes the signature).
+    $upx = Get-Upx
+    Step "UPX ($(& $upx --version | Select-Object -First 1))"
+    $packed = Get-ChildItem $folder -File | Where-Object { $_.Name -eq 'kaaplay.exe' -or $_.Name -match '^(av|sw)\w+-\d+\.dll$' }
+    $jobs = $packed | ForEach-Object { Start-ThreadJob -ArgumentList $upx, $_.FullName { param($u, $f) & $u -q $f 2>&1; $LASTEXITCODE } }
+    $results = $jobs | Wait-Job | Receive-Job
+    $jobs | Remove-Job
+    if ($results | Where-Object { $_ -is [int] -and $_ -ne 0 }) { throw "UPX failed: $($results -join ' ')" }
     if (Test-Path $zip) { Remove-Item -Force $zip }
     Compress-Archive -Path $folder -DestinationPath $zip -CompressionLevel Optimal
     Get-ChildItem $folder | ForEach-Object { Write-Host ("    {0,-24} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
