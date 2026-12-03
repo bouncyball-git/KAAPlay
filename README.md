@@ -62,8 +62,12 @@ hardware decoding.
 One `build` folder: `build/release` (the default) and `build/debug`. The release has no self-test:
 none of its code, nor its switches (`--selftest`, `--remote-debugging-port`), and `web/` is
 embedded without its `// #if TESTS` regions. The debug build (unoptimised) carries them all.
-CMake downloads [uniapi](https://github.com/bouncyball-git/uniapi) at the commit
-`KAAPLAY_UNIAPI_TAG` names (a local checkout instead: `-DFETCHCONTENT_SOURCE_DIR_UNIAPI=<folder>`).
+CMake downloads [uniapi](https://github.com/bouncyball-git/uniapi) at the commit `KAAPLAY_UNIAPI_PIN`
+in `CMakeLists.txt` pins: change it to take a newer one, and every build folder follows at its next
+build. `-Uniapi <which>` (`--uniapi=<which>` on macOS and Linux) builds with another: a commit,
+tag or branch (`-Uniapi main`: the newest, fetched again at each build), or a local checkout's
+folder (`-Uniapi D:\devel\uniapi`: its changes show at once). A build without it is back on the
+pin.
 
 ### Windows
 
@@ -76,6 +80,8 @@ WebView2 Runtime (preinstalled on Windows 11).
 .\build.ps1 -Debug                # the debug build, into build\debug
 .\build.ps1 -Debug test           # the debug build, then the self-test (silent; see Testing)
 .\build.ps1 -Debug clean build
+.\build.ps1 -Uniapi main          # with uniapi's newest main (its pin otherwise)
+.\build.ps1 -Uniapi D:\devel\uniapi   # with a local uniapi checkout
 ```
 
 FFmpeg comes from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (LGPL, shared).
@@ -90,6 +96,7 @@ DLLs are copied next to `kaaplay.exe`.
 ./build.sh --debug test           # the debug build, then the self-test
 ./build.sh --clean                # deletes build/release first: a clean build
 ./build.sh --gtk=3                # Linux: on GTK 3 (auto: GTK 4 when installed)
+./build.sh --uniapi=main          # with uniapi's newest main (--uniapi=../uniapi: a local checkout)
 ```
 
 FFmpeg's development files are found through pkg-config; `build.sh`'s head lists the packages

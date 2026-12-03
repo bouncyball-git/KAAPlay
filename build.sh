@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds KAAPlay on macOS or Linux. Actions run in order; with none, it builds.
 #
-#   ./build.sh [clean] [build] [test] [run] [--clean] [--debug] [--gtk=auto|4|3] [-- <arguments for KAAPlay>]
+#   ./build.sh [clean] [build] [test] [run] [--clean] [--debug] [--gtk=auto|4|3] [--uniapi=<which>]
+#              [-- <arguments for KAAPlay>]
 #
 #   clean   deletes this build's folder
 #   build   configures (first time: downloads uniapi, nlohmann/json) and builds
@@ -17,6 +18,10 @@
 #   --clean (or -clean) deletes this build's folder first, then does the actions (build when none
 #           is given): ./build.sh --clean is a clean build.
 #   --gtk   Linux: the GTK uniapi builds on (auto: 4 when its development files are there, else 3).
+#   --uniapi=<which>  which uniapi to build with: a commit, tag or branch of its GitHub repository
+#           (main: the newest, fetched again at each build), or a local checkout's folder
+#           (../uniapi: its changes show at once). Without it: the commit CMakeLists.txt pins
+#           (KAAPLAY_UNIAPI_PIN), also after a build that had it.
 #
 # Needs CMake 3.20+, a C++17 compiler, pkg-config and FFmpeg's development files (Ninja is used
 # when it is there):
@@ -32,6 +37,7 @@ root="$(cd "$(dirname "$0")" && pwd)"
 debug=0
 clean_first=0
 gtk=auto
+uniapi=""
 actions=()
 run_args=()
 while [ $# -gt 0 ]; do
@@ -40,8 +46,9 @@ while [ $# -gt 0 ]; do
         --debug) debug=1 ;;
         --clean|-clean) clean_first=1 ;;
         --gtk=*) gtk="${1#*=}" ;;
+        --uniapi=*) uniapi="${1#*=}" ;;
         clean|build|test|run) actions+=("$1") ;;
-        *) echo "unknown argument: $1 (clean, build, test, run, --clean, --debug, --gtk=; KAAPlay's own after --)" >&2; exit 2 ;;
+        *) echo "unknown argument: $1 (clean, build, test, run, --clean, --debug, --gtk=, --uniapi=; KAAPlay's own after --)" >&2; exit 2 ;;
     esac
     shift
 done
@@ -55,20 +62,34 @@ for action in "${actions[@]}"; do
         echo "The release has no self-test: ./build.sh --debug test" >&2; exit 2
     fi
 done
+# A folder as its full path (CMake resolves a relative one from the build folder).
+[ -n "$uniapi" ] && [ -d "$uniapi" ] && uniapi="$(cd "$uniapi" && pwd)"
 generator=()
 command -v ninja >/dev/null 2>&1 && generator=(-G Ninja)
 step() { echo "==> $*"; }
 
+# The uniapi the build folder was configured with (KAAPLAY_UNIAPI; "-" for none yet).
+configured_uniapi() {
+    local line
+    line="$(grep -m1 '^KAAPLAY_UNIAPI:[A-Z]*=' "$build_dir/CMakeCache.txt" 2>/dev/null || true)"
+    if [ -n "$line" ]; then echo "${line#*=}"; else echo "-"; fi
+}
+
 do_build() {
-    # Configures until it has written the build files: a configure that failed leaves its cache
-    # behind, without them.
-    if [ ! -f "$build_dir/build.ninja" ] && [ ! -f "$build_dir/Makefile" ]; then
+    # Configures until it has written the build files (a configure that failed leaves its cache
+    # behind, without them); again when another uniapi is asked for than the folder has, and every
+    # time for a branch or tag (fetched again: main's newest). A pinned commit or a folder needs
+    # no more.
+    local again=0
+    [ "$(configured_uniapi)" != "$uniapi" ] && again=1
+    if [ -n "$uniapi" ] && [ ! -d "$uniapi" ] && ! [[ "$uniapi" =~ ^[0-9a-fA-F]{40}$ ]]; then again=1; fi
+    if { [ ! -f "$build_dir/build.ninja" ] && [ ! -f "$build_dir/Makefile" ]; } || [ $again -eq 1 ]; then
         local tests=OFF extra=()
         [ $debug -eq 1 ] && tests=ON
         [ "$(uname)" = Linux ] && extra=(-DUNIAPI_GTK="$gtk")
-        step "Configure ($config, $([ $debug -eq 1 ] && echo 'with the self-test' || echo 'no self-test')) in $build_dir"
+        step "Configure ($config, $([ $debug -eq 1 ] && echo 'with the self-test' || echo 'no self-test'); uniapi: ${uniapi:-the pinned commit}) in $build_dir"
         cmake -S "$root" -B "$build_dir" ${generator[@]+"${generator[@]}"} -DCMAKE_BUILD_TYPE="$config" \
-            -DKAAPLAY_TESTS=$tests ${extra[@]+"${extra[@]}"}
+            -DKAAPLAY_TESTS=$tests -DKAAPLAY_UNIAPI="$uniapi" ${extra[@]+"${extra[@]}"}
     fi
     step "Build ($config)"
     cmake --build "$build_dir" --parallel

@@ -10,12 +10,32 @@ endif()
 include(FetchContent)
 
 # --- uniapi -------------------------------------------------------------------------------
-# Downloaded from its public repository at a known commit (the build folder keeps it: to take a
-# newer one, change KAAPLAY_UNIAPI_TAG and build again). To build against a local checkout
-# instead, configure with -DFETCHCONTENT_SOURCE_DIR_UNIAPI=<folder>.
-set(KAAPLAY_UNIAPI_REPOSITORY "https://github.com/bouncyball-git/uniapi.git" CACHE STRING "uniapi's git repository")
-set(KAAPLAY_UNIAPI_TAG "d741ca87cb5722f54b52b2cc805b460591f64872" CACHE STRING
-    "uniapi commit, tag or branch (d741ca8: Window::setUnderlay)")
+# Downloaded from its public repository at the commit KAAPlay was last tried with (the pin). To
+# take a newer one, change the pin: every build folder takes it at its next build.
+# KAAPLAY_UNIAPI builds with another instead: a commit, tag or branch of the repository (a
+# branch, main say, is fetched again at each configure: its newest), or a local checkout's folder
+# (its changes show at the next build). Empty: the pin. build.ps1 -Uniapi / build.sh --uniapi=
+# set it at each configure, so a build without them is back on the pin.
+set(KAAPLAY_UNIAPI_PIN "948ed6c8a62e3115ffd9373d28a12fa1e20e707b")  # 948ed6c: keepAspectRatio on GTK 3 under Wayland
+set(KAAPLAY_UNIAPI_REPOSITORY "https://github.com/bouncyball-git/uniapi.git")
+set(KAAPLAY_UNIAPI "" CACHE STRING
+    "uniapi to build with: empty (the pin), a commit, tag or branch (main), or a local checkout's folder")
+unset(KAAPLAY_UNIAPI_TAG CACHE)  # (the pin's cached form before: a build folder kept it)
+set(uniapi_ref "${KAAPLAY_UNIAPI_PIN}")
+set(FETCHCONTENT_SOURCE_DIR_UNIAPI "")  # (hides one set in the cache before)
+if(KAAPLAY_UNIAPI STREQUAL "")
+    message(STATUS "uniapi: the pinned commit ${KAAPLAY_UNIAPI_PIN}")
+elseif(IS_DIRECTORY "${KAAPLAY_UNIAPI}")
+    get_filename_component(uniapi_dir "${KAAPLAY_UNIAPI}" ABSOLUTE)
+    if(NOT EXISTS "${uniapi_dir}/CMakeLists.txt")
+        message(FATAL_ERROR "KAAPLAY_UNIAPI: ${uniapi_dir} isn't uniapi (no CMakeLists.txt)")
+    endif()
+    set(FETCHCONTENT_SOURCE_DIR_UNIAPI "${uniapi_dir}")
+    message(STATUS "uniapi: the local checkout ${uniapi_dir}")
+else()
+    set(uniapi_ref "${KAAPLAY_UNIAPI}")
+    message(STATUS "uniapi: ${KAAPLAY_UNIAPI} of ${KAAPLAY_UNIAPI_REPOSITORY}")
+endif()
 # MSVC's Debug: without /RTC1 (its run-time checks). uniapi builds its embed tool with /O2 in every
 # build type (it runs at each build), and cl refuses /O2 together with /RTC1.
 if(MSVC)
@@ -25,7 +45,7 @@ if(MSVC)
 endif()
 set(UNIAPI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(UNIAPI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(uniapi GIT_REPOSITORY "${KAAPLAY_UNIAPI_REPOSITORY}" GIT_TAG "${KAAPLAY_UNIAPI_TAG}")
+FetchContent_Declare(uniapi GIT_REPOSITORY "${KAAPLAY_UNIAPI_REPOSITORY}" GIT_TAG "${uniapi_ref}")
 FetchContent_MakeAvailable(uniapi)
 
 # --- FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample) ----------------
