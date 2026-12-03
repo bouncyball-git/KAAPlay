@@ -204,4 +204,5 @@ if(APPLE AND KAAPLAY_FFMPEG_DYLIBS)
     install(FILES ${KAAPLAY_FFMPEG_DYLIBS} DESTINATION "KAAPlay.app/Contents/Frameworks")
     install(DIRECTORY "${FFMPEG_ROOT}/licenses/" DESTINATION "KAAPlay.app/Contents/Resources/Licenses")
 endif()
-uniapi_install(kaaplay NAME "KAAPlay" ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/kaaplay.svg" VERSION ${PROJECT_VERSION})
+uniapi_install(kaaplay NAME "KAAPlay" ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/kaaplay.svg" VERSION ${PROJECT_VERSION}
+               COMMENT "Video player" CATEGORIES AudioVideo Video Player)

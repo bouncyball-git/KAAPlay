@@ -88,8 +88,9 @@ cd KAAPlay
 ./build.sh                                        # builds build/release/kaaplay
 ./build.sh run                                    # and starts it
 ./build.sh package                                # macOS: build/KAAPlay-<version>-macos.dmg; Linux: a .tar.gz
-cmake --install build/release --prefix ~/.local   # Linux: in the applications menu
-cmake --install build/release --prefix ~/Applications   # macOS: KAAPlay.app
+./build.sh install                                # Linux: into ~/.local, with its desktop file (in the
+                                                  # applications menu); macOS: ~/Applications/KAAPlay.app
+./build.sh install --prefix=<folder>              # elsewhere
 ```
 
 The macOS package is a disk image (~21 MB) holding KAAPlay.app for macOS 14 (Sonoma) or newer, on

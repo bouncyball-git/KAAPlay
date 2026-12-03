@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds KAAPlay on macOS or Linux. Actions run in order; with none, it builds.
 #
-#   ./build.sh [clean] [build] [test] [run] [package] [--clean] [--debug] [--gtk=auto|4|3] [--uniapi=<which>]
-#              [-- <arguments for KAAPlay>]
+#   ./build.sh [clean] [build] [test] [run] [package] [install] [--clean] [--debug] [--gtk=auto|4|3]
+#              [--prefix=<folder>] [--uniapi=<which>] [-- <arguments for KAAPlay>]
 #
 #   clean   deletes this build's folder
 #   build   configures (first time: downloads uniapi, nlohmann/json) and builds
@@ -21,6 +21,13 @@
 #           Linux: build/KAAPlay-<version>-linux-<arch>.tar.gz (bin/, lib/, share/: unpacked into
 #           ~/.local or /usr/local, KAAPlay is in the applications menu). FFmpeg, GTK and
 #           WebKitGTK are the system's, not in it.
+#   install builds the release and installs it (cmake --install) under --prefix. Release only.
+#           Linux: into ~/.local without --prefix: bin/kaaplay, and with it the desktop file
+#           (share/applications/kaaplay.desktop, written then: its Exec is the installed program's
+#           full path) and the icon (share/icons/hicolor/scalable/apps/kaaplay.svg), so KAAPlay is
+#           in the applications menu. --prefix=/usr/local for everybody: sudo ./build.sh install
+#           --prefix=/usr/local (after a ./build.sh of your own: the build then is not root's).
+#           macOS: KAAPlay.app into ~/Applications without --prefix.
 #
 #   Without --debug: the release, in build/release. No self-test in it: none of its code, nor its
 #           switches (--selftest, --remote-debugging-port), and web/ embedded without its
@@ -29,6 +36,7 @@
 #   --clean (or -clean) deletes this build's folder first, then does the actions (build when none
 #           is given): ./build.sh --clean is a clean build.
 #   --gtk   Linux: the GTK uniapi builds on (auto: 4 when its development files are there, else 3).
+#   --prefix=<folder>  where install puts it (~/.local on Linux, ~/Applications on macOS).
 #   --uniapi=<which>  which uniapi to build with: a commit, tag or branch of its GitHub repository
 #           (main: the newest, fetched again at each build), or a local checkout's folder
 #           (../uniapi: its changes show at once). Without it: the commit CMakeLists.txt pins
@@ -52,6 +60,7 @@ debug=0
 clean_first=0
 gtk=auto
 uniapi=""
+prefix=""
 actions=()
 run_args=()
 while [ $# -gt 0 ]; do
@@ -61,8 +70,9 @@ while [ $# -gt 0 ]; do
         --clean|-clean) clean_first=1 ;;
         --gtk=*) gtk="${1#*=}" ;;
         --uniapi=*) uniapi="${1#*=}" ;;
-        clean|build|test|run|package) actions+=("$1") ;;
-        *) echo "unknown argument: $1 (clean, build, test, run, package, --clean, --debug, --gtk=, --uniapi=; KAAPlay's own after --)" >&2; exit 2 ;;
+        --prefix=*) prefix="${1#*=}" ;;
+        clean|build|test|run|package|install) actions+=("$1") ;;
+        *) echo "unknown argument: $1 (clean, build, test, run, package, install, --clean, --debug, --gtk=, --prefix=, --uniapi=; KAAPlay's own after --)" >&2; exit 2 ;;
     esac
     shift
 done
@@ -84,6 +94,9 @@ for action in "${actions[@]}"; do
     fi
     if [ $debug -eq 1 ] && [ "$action" = package ]; then
         echo "A package is of the release: ./build.sh package" >&2; exit 2
+    fi
+    if [ $debug -eq 1 ] && [ "$action" = install ]; then
+        echo "The release is what is installed: ./build.sh install" >&2; exit 2
     fi
 done
 # A folder as its full path (CMake resolves a relative one from the build folder).
@@ -263,10 +276,42 @@ do_package() {
     fi
 }
 
+# The release installed under the prefix: on Linux with its desktop file and icon.
+do_install() {
+    do_build
+    local to="$prefix"
+    if [ -z "$to" ]; then
+        if [ "$(uname)" = Darwin ]; then to="$HOME/Applications"; else to="$HOME/.local"; fi
+    fi
+    case "$to" in "~") to="$HOME" ;; "~/"*) to="$HOME/${to#"~/"}" ;; esac  # (--prefix=~/x: no shell expanded it)
+    mkdir -p "$to"
+    to="$(cd "$to" && pwd)"
+    step "Install into $to"
+    cmake --install "$build_dir" --prefix "$to"
+    if [ "$(uname)" = Linux ]; then
+        echo "    -> $to/bin/kaaplay"
+        echo "    -> $to/share/applications/kaaplay.desktop"
+        # The menu reads entries from the applications folders of XDG_DATA_HOME (~/.local/share)
+        # and XDG_DATA_DIRS (/usr/local/share, /usr/share): elsewhere it does not see this one.
+        local known=0 folder
+        IFS=: read -r -a folders <<< "${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+        for folder in "${folders[@]}"; do
+            [ "${folder%/}" = "$to/share" ] && known=1
+        done
+        if [ $known -eq 1 ]; then
+            command -v update-desktop-database >/dev/null 2>&1 && \
+                update-desktop-database "$to/share/applications" >/dev/null 2>&1 || true
+        else
+            echo "    $to/share is not a folder the applications menu reads (XDG_DATA_DIRS): KAAPlay will not be in it."
+        fi
+    fi
+}
+
 for action in "${actions[@]}"; do
     case "$action" in
         clean) step "Clean $build_dir"; rm -rf "$build_dir" ;;
         package) do_package ;;
+        install) do_install ;;
         build) do_build ;;
         test) do_test ;;
         run)
