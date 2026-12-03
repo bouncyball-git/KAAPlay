@@ -141,6 +141,7 @@ app.on('opened', (info) => {
     if (info.video) state.aspect = info.video.width / info.video.height;
     if (!reopened) view.fit = true;  // (a file opened again with other tracks keeps its zoom)
     document.body.classList.remove('empty');
+    wakeControls();  // (shown as the file opens; they go once the pointer rests, if it plays)
     document.body.classList.toggle('audio', !info.video);
     $('audio-only').hidden = !!info.video;
     $('audio-name').textContent = info.name;
@@ -179,6 +180,7 @@ function closed() {
     clearLoop();
     document.body.classList.add('empty');
     document.body.classList.remove('audio', 'playing', 'ended');
+    wakeControls();  // (the opening screen: the controls go once the pointer rests)
     $('audio-only').hidden = true;
     $('title').textContent = '';
     updateFrameButtons();
@@ -1178,7 +1180,8 @@ function drawMeters() {
     });
 }
 
-// --- Controls that hide while playing ----------------------------------------------------------
+// --- Controls that hide while playing, and with no file open -----------------------------------
+// Moving the pointer shows them; they go again once it has rested, unless the file is paused.
 
 let idleTimer = 0;
 function wakeControls() {
@@ -1186,7 +1189,7 @@ function wakeControls() {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
         const overControls = document.querySelector('#controls:hover');
-        if (state.info && !state.paused && !overControls && !seekBar.dragging && $('menu').hidden) {
+        if ((!state.info || !state.paused) && !overControls && !seekBar.dragging && $('menu').hidden) {
             document.body.classList.add('idle');
         }
     }, 2500);
@@ -1385,7 +1388,6 @@ for (const id of ['mark-in', 'mark-out']) {
 }
 $('repeat').addEventListener('click', toggleRepeat);
 $('open').addEventListener('click', () => openFile());
-$('welcome-open').addEventListener('click', () => openFile());
 $('fullscreen').addEventListener('click', () => toggleFullscreen());
 $('mute').addEventListener('click', () => setVolume(volumeOff(state.volume) ? 0 : state.volume, !state.muted));
 $('volume').addEventListener('input', (event) => setVolume(Number(event.target.value), false));

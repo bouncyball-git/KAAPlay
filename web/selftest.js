@@ -1006,6 +1006,15 @@ export async function runSelfTest(k, config) {
         await waitFor(() => message !== null, 4000, 'the error');
         app.off('error', off);
         check(state.info === null && document.body.classList.contains('empty'), 'back to the empty player');
+        // The opening screen's controls: shown when the pointer moves, gone once it has rested
+        // (the pointer itself stays).
+        const body = document.body, controls = document.getElementById('controls');
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+        check(!body.classList.contains('idle') && getComputedStyle(controls).pointerEvents !== 'none',
+              'the pointer moved on the opening screen: the controls show');
+        await waitFor(() => body.classList.contains('idle'), 4000, 'the controls to go again');
+        check(getComputedStyle(controls).pointerEvents === 'none' && getComputedStyle(body).cursor !== 'none',
+              'rested: the controls are out of the way, the pointer stays');
         return { message };
     });
 
