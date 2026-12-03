@@ -84,17 +84,29 @@ body:not(.empty) #welcome { display: none; }
     overflow-wrap: anywhere;
 }
 .center-card p { margin: 4px 0; color: var(--muted); }
-/* Where a file is dropped: a dashed frame (as MLVRaw Lab's) around a film icon, the line that
-   says so, and Open for those who would rather choose one. */
+/* Where a file is dropped: a dashed frame (as MLVRaw Lab's) around a film icon and the line that
+   says so. The frame is drawn (an SVG rectangle), not a border: WebKitGTK left a dashed border's
+   bottom side out at some window scales. */
 .center-card .drop {
+    position: relative;
     margin-top: 14px;
     min-width: min(300px, 80vw);
     padding: 26px 14px;
-    border: 1.5px dashed #363a42;
-    border-radius: 10px;
     color: var(--muted);
+    font-weight: 600;
 }
-.center-card .drop svg {
+.center-card .drop .frame { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.center-card .drop .frame rect {
+    x: 1px;
+    y: 1px;
+    width: calc(100% - 2px);
+    height: calc(100% - 2px);
+    fill: none;
+    stroke: #363a42;
+    stroke-width: 1.5px;
+    stroke-dasharray: 4 3;
+}
+.center-card .drop .film {
     width: 30px;
     height: 30px;
     fill: none;
@@ -102,9 +114,11 @@ body:not(.empty) #welcome { display: none; }
     stroke-width: 1.8;
 }
 .center-card .drop p { margin: 6px 0 0; }
-.center-card .drop a { color: var(--accent); }
-.center-card .hint { margin-top: 18px; font-size: 12px; }
-.center-card .hint kbd { color: var(--accent); }
+/* The keys under it: the same writing, the keys themselves in the accent. */
+.center-card .hint { margin-top: 18px; font-weight: 600; }
+.center-card .hint kbd { color: var(--accent); font-weight: 600; font-size: 12px; }
+
+kbd { color: var(--accent); }
 
 kbd {
     display: inline-block;

@@ -1388,7 +1388,6 @@ for (const id of ['mark-in', 'mark-out']) {
 }
 $('repeat').addEventListener('click', toggleRepeat);
 $('open').addEventListener('click', () => openFile());
-$('welcome-open').addEventListener('click', (event) => { event.preventDefault(); openFile(); });
 $('fullscreen').addEventListener('click', () => toggleFullscreen());
 $('mute').addEventListener('click', () => setVolume(volumeOff(state.volume) ? 0 : state.volume, !state.muted));
 $('volume').addEventListener('input', (event) => setVolume(Number(event.target.value), false));
