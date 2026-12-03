@@ -248,6 +248,9 @@ do_package() {
                 xcrun stapler staple "$dmg"
             fi
         fi
+        # The staged copy goes: Spotlight would list it as a second KAAPlay (the Apps view then
+        # showing either, or none).
+        rm -rf "$stage"
         echo "    -> $dmg"
     else
         local name="KAAPlay-$version-linux-$(uname -m)"
