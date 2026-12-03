@@ -942,6 +942,27 @@ function placement() {
     return { x, y, w, h, width, height };
 }
 
+// Linux (WebKitGTK): where the picture was and no longer is (fitted, it filled the window; at 1:1
+// it is smaller, black beside it), the old picture went on showing, on and off, for a second or
+// two: the engine did not paint that part of the page anew in each of the buffers it swaps
+// between until something else changed there. So when the picture's place changes, the stage's
+// background is painted again for a few frames (black, and a black no eye tells from it).
+let lastPlaced = '';
+let repaintsLeft = 0;
+function repaintAround() {
+    if (!/Linux/.test(navigator.userAgent)) return;
+    const idle = repaintsLeft <= 0;
+    repaintsLeft = 8;
+    if (!idle) return;
+    const stage = $('stage');
+    const again = () => {
+        stage.style.backgroundColor = repaintsLeft % 2 ? 'rgb(0, 0, 1)' : 'rgb(0, 0, 0)';
+        if (--repaintsLeft > 0) requestAnimationFrame(again);
+        else stage.style.backgroundColor = '';
+    };
+    requestAnimationFrame(again);
+}
+
 // Places the picture (fitted or zoomed), drawn at the screen's own pixels up to the video's own:
 // beyond 1:1 the canvas holds the video's pixels and is magnified, each one a sharp square. The
 // text subtitles sit in the lower part of what is seen of it.
@@ -967,6 +988,11 @@ function layout() {
     }
     stage.classList.toggle('pannable', !view.fit && (w > width + 0.5 || h > height + 0.5));
     sendVideoRect();
+    const placed = `${x},${y},${w},${h}`;
+    if (placed !== lastPlaced) {
+        lastPlaced = placed;
+        repaintAround();
+    }
     const top = Math.max(0, y);
     const seen = Math.min(height, y + h) - top;  // the picture's rows in the window
     stage.style.setProperty('--subtitle-bottom', `${Math.round(height - (top + seen) + seen * 0.06)}px`);
