@@ -41,6 +41,9 @@
 #   Debian, Ubuntu     sudo apt install cmake ninja-build pkg-config libavformat-dev libavcodec-dev
 #                      libavfilter-dev libavutil-dev libswscale-dev libswresample-dev
 #                      libgtk-4-dev libwebkitgtk-6.0-dev
+#                      (no GTK 4.10+ and WebKitGTK 6.0, as on Ubuntu 22.04: instead of the last two,
+#                      libgtk-3-dev libwebkit2gtk-4.1-dev)
+# On Linux the script looks for the two before it configures, and says what to install.
 # On Linux, uniapi's README (https://github.com/bouncyball-git/uniapi) has the rest. Pictures are
 # drawn by the page here (WebGL): the native output under the page is Windows-only so far.
 set -euo pipefail
@@ -96,6 +99,68 @@ configured_uniapi() {
     if [ -n "$line" ]; then echo "${line#*=}"; else echo "-"; fi
 }
 
+# Linux: the GTK and WebKitGTK uniapi builds on, looked for before CMake is (its own message names
+# only the GTK 3 ones, the last it tried). GTK 4.10+ with WebKitGTK 6.0, or GTK 3 with WebKitGTK
+# 4.1; --gtk=4 or --gtk=3 asks for the one.
+gtk4_modules=("gtk4 >= 4.10" webkitgtk-6.0 webkitgtk-web-process-extension-6.0)
+gtk3_modules=(gtk+-3.0 webkit2gtk-4.1 webkit2gtk-web-extension-4.1)
+missing_modules() {
+    local module missing=""
+    for module in "$@"; do
+        pkg-config --exists "$module" 2>/dev/null || missing+="${missing:+, }$module"
+    done
+    echo "$missing"
+}
+check_gtk() {
+    if ! command -v pkg-config >/dev/null 2>&1; then
+        echo "pkg-config is not installed (Debian, Ubuntu: sudo apt install pkg-config; Arch: sudo pacman -S pkgconf)" >&2
+        exit 1
+    fi
+    local missing4 missing3
+    missing4="$(missing_modules "${gtk4_modules[@]}")"
+    missing3="$(missing_modules "${gtk3_modules[@]}")"
+    case "$gtk" in
+        4) [ -z "$missing4" ] && return 0 ;;
+        3) [ -z "$missing3" ] && return 0 ;;
+        auto) { [ -z "$missing4" ] || [ -z "$missing3" ]; } && return 0 ;;
+        *) echo "--gtk=$gtk: auto, 4 or 3" >&2; exit 2 ;;
+    esac
+    # Which commands to show: the distribution's own (/etc/os-release), else both.
+    local family=""
+    case " $(. /etc/os-release 2>/dev/null; echo "${ID:-} ${ID_LIKE:-}") " in
+        *" debian "*|*" ubuntu "*) family=debian ;;
+        *" arch "*) family=arch ;;
+    esac
+    # Debian, Ubuntu: is WebKitGTK 6.0 in the release's packages at all (Ubuntu 22.04: no)?
+    local apt_has4=1
+    if [ "$family" = debian ] && command -v apt-cache >/dev/null 2>&1; then
+        apt-cache show libwebkitgtk-6.0-dev >/dev/null 2>&1 || apt_has4=0
+    fi
+    {
+        echo "GTK and WebKitGTK's development files were not found (--gtk=$gtk).$([ "$gtk" = auto ] && echo ' One of the two is needed:')"
+        if [ "$gtk" != 3 ]; then
+            echo "  GTK 4.10+ with WebKitGTK 6.0: missing $missing4"
+            if [ "$family" = debian ] && [ $apt_has4 -eq 0 ]; then
+                echo "      (this release has no libwebkitgtk-6.0-dev package: the GTK 3 one below)"
+            else
+                [ "$family" != arch ] && echo "      Debian, Ubuntu   sudo apt install libgtk-4-dev libwebkitgtk-6.0-dev"
+                [ "$family" != debian ] && echo "      Arch, Manjaro    sudo pacman -S gtk4 webkitgtk-6.0"
+            fi
+        fi
+        if [ "$gtk" != 4 ]; then
+            echo "  GTK 3 with WebKitGTK 4.1: missing $missing3"
+            [ "$family" != arch ] && echo "      Debian, Ubuntu   sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev"
+            [ "$family" != debian ] && echo "      Arch, Manjaro    sudo pacman -S gtk3 webkit2gtk-4.1"
+        fi
+        if [ "$family" = debian ]; then
+            echo "  Debian and Ubuntu keep what a build needs in the -dev packages: GTK and WebKitGTK"
+            echo "  installed without them run programs, but nothing builds on them."
+        fi
+        true
+    } >&2
+    exit 1
+}
+
 do_build() {
     # Configures until it has written the build files (a configure that failed leaves its cache
     # behind, without them); again when another uniapi is asked for than the folder has, and every
@@ -111,7 +176,10 @@ do_build() {
     if { [ ! -f "$build_dir/build.ninja" ] && [ ! -f "$build_dir/Makefile" ]; } || [ $again -eq 1 ]; then
         local tests=OFF extra=()
         [ $debug -eq 1 ] && tests=ON
-        [ "$(uname)" = Linux ] && extra=(-DUNIAPI_GTK="$gtk")
+        if [ "$(uname)" = Linux ]; then
+            check_gtk
+            extra=(-DUNIAPI_GTK="$gtk")
+        fi
         step "Configure ($config, $([ $debug -eq 1 ] && echo 'with the self-test' || echo 'no self-test'); uniapi: ${uniapi:-the pinned commit}) in $build_dir"
         cmake -S "$root" -B "$build_dir" ${generator[@]+"${generator[@]}"} -DCMAKE_BUILD_TYPE="$config" \
             -DKAAPLAY_TESTS=$tests -DKAAPLAY_UNIAPI="$uniapi" ${extra[@]+"${extra[@]}"} \

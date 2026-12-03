@@ -76,6 +76,10 @@ sudo apt install cmake ninja-build pkg-config libavformat-dev libavcodec-dev \
     libgtk-4-dev libwebkitgtk-6.0-dev                                       # Debian, Ubuntu
 ```
 
+Where there is no GTK 4.10+ with WebKitGTK 6.0 (Ubuntu 22.04), GTK 3 with WebKitGTK 4.1 does:
+`libgtk-3-dev libwebkit2gtk-4.1-dev` instead of the last two. `build.sh` looks for one of the
+two before it configures, and says what to install.
+
 Then:
 
 ```sh
