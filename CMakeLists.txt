@@ -25,7 +25,7 @@ include(FetchContent)
 # branch, main say, is fetched again at each configure: its newest), or a local checkout's folder
 # (its changes show at the next build). Empty: the pin. build.ps1 -Uniapi / build.sh --uniapi=
 # set it at each configure, so a build without them is back on the pin.
-set(KAAPLAY_UNIAPI_PIN "948ed6c8a62e3115ffd9373d28a12fa1e20e707b")  # 948ed6c: keepAspectRatio on GTK 3 under Wayland
+set(KAAPLAY_UNIAPI_PIN "9b4ada36c050b90b6f7d15ee8a8d56cf79619a25")  # 9b4ada3: uniapi_install's MIME_TYPES
 set(KAAPLAY_UNIAPI_REPOSITORY "https://github.com/bouncyball-git/uniapi.git")
 set(KAAPLAY_UNIAPI "" CACHE STRING
     "uniapi to build with: empty (the pin), a commit, tag or branch (main), or a local checkout's folder")
@@ -204,5 +204,15 @@ if(APPLE AND KAAPLAY_FFMPEG_DYLIBS)
     install(FILES ${KAAPLAY_FFMPEG_DYLIBS} DESTINATION "KAAPlay.app/Contents/Frameworks")
     install(DIRECTORY "${FFMPEG_ROOT}/licenses/" DESTINATION "KAAPlay.app/Contents/Resources/Licenses")
 endif()
+# Linux: the types of the files src/folder.cpp counts as media (its kExtensions), by
+# shared-mime-info's names, so that the file manager offers KAAPlay for them ("Open with"). Where
+# a type was renamed (Matroska, AVI, WAV: 2.x names them without x-), both names: an older
+# desktop knows only the first.
+set(KAAPLAY_MIME_TYPES
+    video/x-matroska video/matroska video/mp4 video/x-m4v video/quicktime video/x-msvideo video/vnd.avi
+    video/webm video/x-ms-wmv video/x-flv video/mp2t video/mpeg video/ogg video/3gpp
+    audio/mpeg audio/mp4 audio/x-m4a audio/aac audio/flac audio/x-wav audio/vnd.wave audio/ogg
+    audio/x-vorbis+ogg audio/x-opus+ogg audio/x-ms-wma audio/ac3 audio/vnd.dts
+    audio/x-matroska audio/matroska)
 uniapi_install(kaaplay NAME "KAAPlay" ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/kaaplay.svg" VERSION ${PROJECT_VERSION}
-               COMMENT "Video player" CATEGORIES AudioVideo Video Player)
+               COMMENT "Video player" CATEGORIES AudioVideo Video Player MIME_TYPES ${KAAPLAY_MIME_TYPES})
