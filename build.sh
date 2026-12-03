@@ -42,8 +42,9 @@
 #           (../uniapi: its changes show at once). Without it: the commit CMakeLists.txt pins
 #           (KAAPLAY_UNIAPI_PIN), also after a build that had it.
 #
-# Needs CMake 3.20+, a C++17 compiler, pkg-config and FFmpeg's development files (Ninja is used
-# when it is there):
+# Needs CMake 3.20+, a C++17 compiler, pkg-config and FFmpeg's development files, of FFmpeg 6.0 or
+# newer (Ubuntu 24.04's, Debian 13's: Ubuntu 22.04 has 4.4, too old) (Ninja is used when it is
+# there):
 #   macOS (Homebrew)   brew install cmake ninja pkg-config ffmpeg   (package: and nasm meson)
 #   Arch, Manjaro      sudo pacman -S cmake ninja pkgconf ffmpeg gtk4 webkitgtk-6.0
 #   Debian, Ubuntu     sudo apt install cmake ninja-build pkg-config libavformat-dev libavcodec-dev
@@ -51,7 +52,8 @@
 #                      libgtk-4-dev libwebkitgtk-6.0-dev
 #                      (no GTK 4.10+ and WebKitGTK 6.0, as on Ubuntu 22.04: instead of the last two,
 #                      libgtk-3-dev libwebkit2gtk-4.1-dev)
-# On Linux the script looks for the two before it configures, and says what to install.
+# On Linux the script looks for FFmpeg and for the two before it configures, and says what to
+# install.
 # On Linux, uniapi's README (https://github.com/bouncyball-git/uniapi) has the rest. Pictures are
 # drawn by the page here (WebGL): the native output under the page is Windows-only so far.
 set -euo pipefail
@@ -124,11 +126,45 @@ missing_modules() {
     done
     echo "$missing"
 }
-check_gtk() {
-    if ! command -v pkg-config >/dev/null 2>&1; then
-        echo "pkg-config is not installed (Debian, Ubuntu: sudo apt install pkg-config; Arch: sudo pacman -S pkgconf)" >&2
-        exit 1
+# Linux: FFmpeg's development files, and new enough (6.0: libavutil 58), looked for before CMake
+# is: an older FFmpeg passed the configure once, and failed as a page of compiler errors.
+ffmpeg_modules=(libavformat libavcodec libavfilter libavutil libswscale libswresample)
+ffmpeg_debs="libavformat-dev libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev libswresample-dev"
+check_ffmpeg() {
+    local missing family="" has
+    missing="$(missing_modules "${ffmpeg_modules[@]}")"
+    [ -z "$missing" ] && pkg-config --exists "libavutil >= 58" && return 0
+    case " $(. /etc/os-release 2>/dev/null; echo "${ID:-} ${ID_LIKE:-}") " in
+        *" debian "*|*" ubuntu "*) family=debian ;;
+        *" arch "*) family=arch ;;
+    esac
+    # What there is: the installed one, else (Debian, Ubuntu) what the release's packages hold.
+    local old=""
+    has="$(pkg-config --modversion libavutil 2>/dev/null || true)"
+    if [ -n "$has" ]; then
+        old="libavutil $has (FFmpeg $(( ${has%%.*} - 52 )).x), the installed one,"
+    elif [ "$family" = debian ] && command -v apt-cache >/dev/null 2>&1; then
+        has="$(apt-cache policy libavutil-dev 2>/dev/null | sed -n 's/^ *Candidate: *\([0-9]*:\)\{0,1\}//p')"
+        case "$has" in [0-5].*) old="FFmpeg $has, which this release's packages hold," ;; esac
     fi
+    {
+        if [ -n "$old" ]; then
+            echo "KAAPlay needs FFmpeg 6.0 or newer (libavutil 58): $old is too old."
+            echo "  The packages are $ffmpeg_debs:"
+            echo "  Ubuntu 24.04's and Debian 13's are new enough; Ubuntu 22.04's (FFmpeg 4.4) and Debian 12's"
+            echo "  (5.1) are not. There: a newer FFmpeg from another source of packages, or one built from"
+            echo "  its source (its lib/pkgconfig folder in PKG_CONFIG_PATH)."
+        else
+            echo "FFmpeg's development files were not found (6.0 or newer): missing $missing"
+            [ "$family" != arch ] && echo "      Debian, Ubuntu   sudo apt install $ffmpeg_debs"
+            [ "$family" != debian ] && echo "      Arch, Manjaro    sudo pacman -S ffmpeg"
+            [ "$family" = debian ] && echo "  (the -dev packages: FFmpeg installed without them runs programs, but nothing builds on it)"
+        fi
+        true
+    } >&2
+    exit 1
+}
+check_gtk() {
     local missing4 missing3
     missing4="$(missing_modules "${gtk4_modules[@]}")"
     missing3="$(missing_modules "${gtk3_modules[@]}")"
@@ -190,6 +226,11 @@ do_build() {
         local tests=OFF extra=()
         [ $debug -eq 1 ] && tests=ON
         if [ "$(uname)" = Linux ]; then
+            if ! command -v pkg-config >/dev/null 2>&1; then
+                echo "pkg-config is not installed (Debian, Ubuntu: sudo apt install pkg-config; Arch: sudo pacman -S pkgconf)" >&2
+                exit 1
+            fi
+            check_ffmpeg
             check_gtk
             extra=(-DUNIAPI_GTK="$gtk")
         fi

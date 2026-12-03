@@ -65,8 +65,8 @@ cmake --install build\release --prefix "$env:LOCALAPPDATA\Programs\KAAPlay"   # 
 
 ### macOS and Linux
 
-You need CMake, a C++17 compiler, pkg-config and FFmpeg's development files, and on Linux GTK
-and WebKitGTK:
+You need CMake, a C++17 compiler, pkg-config and FFmpeg's development files (FFmpeg 6.0 or
+newer), and on Linux GTK and WebKitGTK:
 
 ```sh
 brew install cmake ninja pkg-config ffmpeg                                  # macOS (Homebrew)
@@ -79,6 +79,11 @@ sudo apt install cmake ninja-build pkg-config libavformat-dev libavcodec-dev \
 Where there is no GTK 4.10+ with WebKitGTK 6.0 (Ubuntu 22.04), GTK 3 with WebKitGTK 4.1 does:
 `libgtk-3-dev libwebkit2gtk-4.1-dev` instead of the last two. `build.sh` looks for one of the
 two before it configures, and says what to install.
+
+FFmpeg 6.0 or newer is in Ubuntu 24.04's and Debian 13's packages. Ubuntu 22.04's (FFmpeg 4.4)
+and Debian 12's (5.1) are too old: there KAAPlay builds with a newer FFmpeg from another source
+of packages, or one built from its source (its `lib/pkgconfig` folder in `PKG_CONFIG_PATH`).
+`build.sh` checks this too, before it configures.
 
 Then:
 

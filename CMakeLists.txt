@@ -96,7 +96,9 @@ elseif(APPLE AND FFMPEG_ROOT)
     file(GLOB KAAPLAY_FFMPEG_DYLIBS "${FFMPEG_ROOT}/lib/lib*.*.dylib")
 else()
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavfilter libavutil libswscale libswresample)
+    # FFmpeg 6.0 or newer (libavutil 58): AVFrame.duration, and the channel layouts of 5.1.
+    # build.sh says so before this does, with what to install.
+    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavfilter libavutil>=58 libswscale libswresample)
     add_library(kaaplay_ffmpeg INTERFACE)
     target_link_libraries(kaaplay_ffmpeg INTERFACE PkgConfig::FFMPEG)
 endif()

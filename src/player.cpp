@@ -1602,7 +1602,9 @@ struct Player::Session {
         if (room <= 0) return;
         resampled.resize(static_cast<size_t>(room) * 2);
         uint8_t* output[1] = {reinterpret_cast<uint8_t*>(resampled.data())};
-        const int count = swr_convert(swr, output, room, frame->extended_data, frame->nb_samples);
+        // (the cast: FFmpeg 6's swr_convert takes const uint8_t**, 7's const uint8_t* const*)
+        const int count = swr_convert(swr, output, room, const_cast<const uint8_t**>(frame->extended_data),
+                                      frame->nb_samples);
         if (count <= 0) return;
 
         const float* samples = resampled.data();
