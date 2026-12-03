@@ -92,7 +92,10 @@ void BlendOver(uint8_t* under, const uint8_t* over, int width, int height) {
     }
 }
 
-constexpr int kMinWidth = 1100;  // logical pixels: the controls' row fits (see main)
+// The window's smallest page area, logical pixels: the controls' row fits across it (see main), and
+// the opening screen above the controls.
+constexpr int kMinWidth = 1280;
+constexpr int kMinHeight = 720;
 
 bool WriteFile(const std::string& path, const void* data, size_t size, std::string& error) {
     std::ofstream out(fs::u8path(path), std::ios::binary | std::ios::trunc);
@@ -143,10 +146,11 @@ int main() {
     options.title = "KAAPlay";
     options.width = 1280;
     options.height = 720;
-    // As narrow as the controls' row allows: its buttons, the timecode, the speed and the volume
-    // with their meters (1059 px), and some room either side of the speed (the self-test checks it).
+    // No smaller than 1280×720, its size at the start. The controls' row (its buttons, the timecode,
+    // the speed and the volume with their meters) needs 1059 px of that width (the self-test checks
+    // that it fits); the opening screen, with the controls shown over it, about 480 of the height.
     options.minWidth = kMinWidth;
-    options.minHeight = 270;
+    options.minHeight = kMinHeight;
     // (No keepAspectRatio: the window is resized freely, the picture centred in it; fitWindow gives
     // it the video's shape when a file opens, and again at a right click.)
     options.backgroundColor = "#000000";
@@ -295,9 +299,13 @@ int main() {
             width = maxWidth;
             height = width / aspect;
         }
-        if (width < kMinWidth) {  // too tall a video for the controls' row: bars beside it
+        if (width < kMinWidth) {  // too tall a video for the narrowest window: bars beside it
             width = kMinWidth;
             height = std::min(maxHeight, width / aspect);
+        }
+        if (height < kMinHeight) {  // too wide a one for the lowest: wider where the screen has room, else bars above
+            height = kMinHeight;
+            width = std::max(width, std::min(maxWidth, height * aspect));
         }
         const int w = static_cast<int>(std::lround(width));
         const int h = static_cast<int>(std::lround(height));

@@ -127,8 +127,9 @@ kaaplay --selftest=<folder> | --remote-debugging-port=9222     (the debug build 
 Files can also be dropped on the window or opened with **O**. The window remembers where it was,
 and fits each video's shape: its picture area takes the video's aspect (as wide as it was, smaller
 where that wouldn't fit the screen), so there are no bars. It is then resized freely, the picture
-centred in it; a right click gives it the video's shape again. Not in full screen or maximised. It is never narrower than its controls' row needs (1100 px): a video
-too tall for that gets bars beside it.
+centred in it; a right click gives it the video's shape again. Not in full screen or maximised. It is never smaller
+than 1280×720 (its controls' row needs 1059 px of the width): a video too tall for that gets bars
+beside it, one too wide a wider window where the screen has room, else bars above and below.
 The transport is |< [ < ▶ > ] >|, as in MLVRaw Lab: previous clip in the folder, set the in point,
 one frame back, play, one frame on, set the out point, next clip (a point set lights its button
 blue). The range works as MLVRaw Lab's: the whole file until a point is set, then painted solid in
