@@ -623,6 +623,27 @@ export async function runSelfTest(k, config) {
         return { whileHidden, after: sync };
     });
 
+    // macOS freezes the page while the window goes into or out of full screen (~0.6 s; frozen
+    // here as it does, the same everywhere): it holds every video slot meanwhile, so decoding
+    // waits and comes back late. That must not start decoding only reference pictures (a third of
+    // them in this clip, for a second and more): the frame rate is back at once.
+    await step('the page frozen for 0.6 s (macOS full screen): the frame rate is back at once', async () => {
+        await open('main');
+        await seekExact(1);
+        k.setPaused(false);
+        await sleep(500);
+        const late = (await app.native.stats()).late;
+        const end = performance.now() + 600;
+        while (performance.now() < end) { /* frozen: no ticks, timers or slots handed back */ }
+        await sleep(400);  // (what came late is passed over)
+        const sync = await measureSync(1000);
+        sync.late = (await app.native.stats()).late - late;
+        await pause();
+        check(sync.late > 0, 'pictures came late after the freeze (else this step tests nothing)', sync);
+        check(sync.fps > 22 && Math.abs(sync.avgMs) < 6, 'every picture again soon after it', sync);
+        return sync;
+    });
+
     await step('GPU lost and restored', () => withWebOutput(async () => {
         await open('main');
         await pause();

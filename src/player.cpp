@@ -42,6 +42,13 @@ constexpr int kVideoSlots = 6;   // pictures in flight: decoded ahead, or waitin
 constexpr int kAudioSlots = 32;  // sound chunks in flight (~0.7 s of 1024-sample chunks)
 constexpr size_t kAudioSlotFrames = 8192;
 constexpr size_t kAudioSlotSize = kAudioSlotFrames * 2 * sizeof(float);  // stereo float
+// The page's clock reports (every 0.25 s) this late: the page was frozen; late pictures until
+// kPageStallGrace after they come again are from that (Session::pageStalled).
+constexpr auto kPageStallGap = std::chrono::milliseconds(500);
+constexpr auto kPageStallGrace = std::chrono::milliseconds(500);
+// Decoding only reference pictures to catch up ends once a picture is this far ahead of the
+// page's clock (seconds at 1×; times the speed).
+constexpr double kCaughtUp = 0.1;
 constexpr size_t kMaxQueueBytes = 64 * 1024 * 1024;  // packets read ahead, all tracks together
 constexpr int kMinQueuePackets = 25;                  // and per track: this many, a second's worth
 constexpr size_t kStepCacheBytes = 384u << 20;        // pictures kept for stepping
@@ -373,6 +380,9 @@ struct Player::Session {
     double clockRate = 1;
     bool clockMoving = false;
     SteadyClock::time_point clockAt;
+    // When its reports came (any serial), and when they came again after a gap: the page frozen.
+    SteadyClock::time_point reportAt{};
+    SteadyClock::time_point stallEndedAt{};
 
     AVFormatContext* format = nullptr;
     double startTime = 0;
@@ -528,12 +538,26 @@ struct Player::Session {
     }
 
     void setClock(double pts, double rate, bool moving, int clockSerial) {
-        if (clockSerial != serial) return;  // a report from before the latest seek
         std::lock_guard<std::mutex> lock(clockMutex);
+        const auto now = SteadyClock::now();
+        if (reportAt != SteadyClock::time_point{} && now - reportAt > kPageStallGap) stallEndedAt = now;
+        reportAt = now;
+        if (clockSerial != serial) return;  // a report from before the latest seek
         clockPts = pts;
         clockRate = rate;
         clockMoving = moving;
         clockAt = SteadyClock::now();
+    }
+
+    // The page is frozen (its reports, every 0.25 s, overdue) or was until a moment ago. macOS
+    // suspends it while the window goes into or out of full screen (~0.6 s): it holds every video
+    // slot meanwhile, so decoding waits, and what comes next is late. That is no sign of decoding
+    // too slowly: those pictures are dropped, but nothing starts catching up.
+    bool pageStalled() {
+        std::lock_guard<std::mutex> lock(clockMutex);
+        if (reportAt == SteadyClock::time_point{}) return false;
+        const auto now = SteadyClock::now();
+        return now - reportAt > kPageStallGap || now - stallEndedAt < kPageStallGrace;
     }
 
     double clockNow() {
@@ -1360,14 +1384,19 @@ struct Player::Session {
         }
         // Behind (heavy video, a speed above 1×): a picture whose time has already passed by the
         // page's clock would only be skipped there; it isn't copied from the GPU or converted at
-        // all, so decoding catches up.
+        // all, and only reference pictures are decoded for a second, so decoding catches up. Not
+        // after the page froze (pageStalled): the decoder waited for it, it isn't slow. Caught up
+        // (a picture kCaughtUp of the page's time ahead): every picture is decoded again at once.
         if (!point.step) {
             const double now = clockNow();
             if (!std::isnan(now) && pts + length < now - 0.02) {
                 ++lateDropped;
-                behindUntil = (SteadyClock::now() + std::chrono::seconds(1)).time_since_epoch().count();
+                if (!pageStalled()) {
+                    behindUntil = (SteadyClock::now() + std::chrono::seconds(1)).time_since_epoch().count();
+                }
                 return;
             }
+            if (!std::isnan(now) && behindUntil.load() != 0 && pts - now > kCaughtUp * speed.load()) behindUntil = 0;
         }
 
         // Drawn natively: the GPU's picture is kept as it is, and the page gets only its id.

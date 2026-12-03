@@ -5,3 +5,6 @@
 /.vscode/
 /out/
 *.user
+# macOS: Finder's folder settings, and the ._ files it writes beside files on other disks
+.DS_Store
+._*
