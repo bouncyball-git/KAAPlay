@@ -17,7 +17,7 @@ AVBufferRef* NativeVideo::device() const { return nullptr; }
 bool NativeVideo::accepts(const AVFrame*) const { return false; }
 uint64_t NativeVideo::keep(const AVFrame*, int) { return 0; }
 void NativeVideo::show(uint64_t) {}
-void NativeVideo::setRect(int, int, int, int) {}
+void NativeVideo::setRect(int, int, int, int, bool) {}
 void NativeVideo::dropBefore(int) {}
 void NativeVideo::dropAll() {}
 void NativeVideo::setHdrMode(int) {}

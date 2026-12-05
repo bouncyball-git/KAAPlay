@@ -1837,8 +1837,8 @@ void Player::present(uint64_t id) {
     if (native_) native_->show(id);
 }
 
-void Player::setVideoRect(int x, int y, int width, int height) {
-    if (native_) native_->setRect(x, y, width, height);
+void Player::setVideoRect(int x, int y, int width, int height, bool sharp) {
+    if (native_) native_->setRect(x, y, width, height, sharp);
 }
 
 std::string Player::nativeVideo() const { return native_ ? native_->description() : std::string(); }

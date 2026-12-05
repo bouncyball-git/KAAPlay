@@ -960,7 +960,9 @@ export async function runSelfTest(k, config) {
         const volume = state.volume;
         wheel(-100, middle(fitted));
         const notch = rect();
-        check(notch.height > fitted.height * 1.1, 'a notch up on the picture zooms in', { fitted: size(fitted), notch: size(notch) });
+        // (By up to a fifth; less where it stops at 1:1 on the way: a window just smaller than the
+        // video, 960x540 at 125 % showing 720 rows, stops it 7 % up.)
+        check(notch.height > fitted.height + 1, 'a notch up on the picture zooms in', { fitted: size(fitted), notch: size(notch) });
         check(state.volume === volume, 'the wheel on the picture leaves the volume', { volume, now: state.volume });
         wheel(100, middle(notch));
         check(Math.abs(rect().height - fitted.height) < 1, 'a notch down: fitted again (it stops there)', { now: size(rect()) });
@@ -1000,6 +1002,12 @@ export async function runSelfTest(k, config) {
               'zoomed in: the picture over the whole window, the hand to move it', { zoomed: size(zoomed), room });
         check(canvas().width <= state.info.video.width + 1, 'beyond 1:1 the canvas holds the video\'s own pixels, no more',
               { canvas: canvas().width, video: state.info.video.width });
+        // Zoomed past 1:1: its pixels as sharp squares, the page's canvas and a native picture alike.
+        await sleep(150);
+        const zoomedNative = state.lastMeta.native ? (await app.native.stats()).native : null;
+        check(canvas().classList.contains('magnified') && (!zoomedNative || zoomedNative.sharp),
+              'zoomed past 1:1: sharp squares (the native picture too)',
+              { magnified: canvas().classList.contains('magnified'), native: zoomedNative && zoomedNative.sharp });
         const wasPaused = state.paused;
         const from = middle(zoomed);
         const pointer = (type, dx, dy) => canvas().dispatchEvent(new PointerEvent(type,
@@ -1018,6 +1026,11 @@ export async function runSelfTest(k, config) {
         await open('main');
         check(Math.abs(rect().height - fitted.height) < 1 && !stage.classList.contains('pannable'),
               'a file opened again: fitted', { now: size(rect()) });
+        await sleep(150);
+        const fittedNative = state.lastMeta.native ? (await app.native.stats()).native : null;
+        check(!canvas().classList.contains('magnified') && (!fittedNative || !fittedNative.sharp),
+              'fitted: smooth again (the native picture too)',
+              { magnified: canvas().classList.contains('magnified'), native: fittedNative && fittedNative.sharp });
         // Beside the picture (where the window leaves room), the wheel is the volume.
         const beside = fitted.left > 4 ? { clientX: 2, clientY: room.h / 2 }
                      : fitted.top > 4 ? { clientX: room.w / 2, clientY: 2 } : null;
@@ -1029,8 +1042,19 @@ export async function runSelfTest(k, config) {
                   { volume, now: state.volume });
             k.setVolume(volume, state.muted);
         }
+        // A video smaller than the window, fitted: larger than its own pixels, drawn smooth at the
+        // screen's (not as squares: that is for zooming in).
+        await open('four3');
+        await pause();
+        await sleep(150);
+        const small = rect();
+        check(small.height * scale > state.info.video.height * 1.5 && !canvas().classList.contains('magnified')
+              && Math.abs(canvas().height - small.height * scale) < 2,
+              'a small video fitted larger than itself: smooth, at the screen\'s pixels',
+              { shown: round(small.height * scale), video: state.info.video.height, canvas: canvas().height,
+                magnified: canvas().classList.contains('magnified') });
         return { fitted: size(fitted), notch: size(notch), oneToOne, zoomed: size(zoomed), moved: size(moved),
-                 besideVolume, room };
+                 besideVolume, room, zoomedNative: zoomedNative && zoomedNative.sharp, smallFitted: round(small.height * scale) };
     });
 
     await step('a file that isn\'t media', async () => {

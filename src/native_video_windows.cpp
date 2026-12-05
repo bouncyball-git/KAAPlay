@@ -10,6 +10,8 @@
 
 #include "native_hdr_windows.hpp"
 
+#include <d3dcompiler.h>
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -102,6 +104,21 @@ struct NativeVideo::Impl {
     int height = 0;
     RECT rect{};    // where the picture goes (the page's canvas)
     bool hasRect = false;
+    // Zoomed past 1:1 (the page says so): the picture's own pixels as sharp squares, as the page
+    // draws its own (image-rendering: pixelated). Drawn at its own size into `pixels` first (by
+    // the video processor or the HDR shader, as when fitted), then enlarged by point sampling.
+    // Fitted: drawn straight to the window, the video processor's (or shader's) smooth scaling.
+    bool sharp = false;
+    ComPtr<ID3D11Texture2D> pixels;
+    ComPtr<ID3D11RenderTargetView> pixelsTarget;
+    ComPtr<ID3D11ShaderResourceView> pixelsView;
+    ComPtr<ID3D11VideoProcessorOutputView> pixelsOutput;  // (belongs to the enumerator)
+    D3D11_TEXTURE2D_DESC pixelsDesc{};
+    ComPtr<ID3D11VertexShader> enlargeVs;
+    ComPtr<ID3D11PixelShader> enlargePs;
+    ComPtr<ID3D11SamplerState> pointSampler;
+    bool enlargeTried = false;
+    std::atomic<bool> lastSharp{false};
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator;
     ComPtr<ID3D11VideoProcessor> processor;
@@ -269,6 +286,7 @@ struct NativeVideo::Impl {
         processor.Reset();
         enumerator.Reset();
         output.Reset();
+        pixelsOutput.Reset();
         inputs.clear();  // views belong to an enumerator
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
         content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
@@ -315,12 +333,105 @@ struct NativeVideo::Impl {
         return inputs.emplace(key, std::move(input)).first->second.view.Get();
     }
 
+    // --- Sharp: the picture's own pixels, enlarged ---
+
+    static constexpr const char* kEnlarge = R"(
+Texture2D picture : register(t0);
+SamplerState nearest : register(s0);
+struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+Out vs(uint id : SV_VertexID) {
+    float2 p = float2((id << 1) & 2, id & 2);  // a triangle over the viewport
+    Out o;
+    o.position = float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1);
+    o.uv = p;
+    return o;
+}
+float4 ps(Out i) : SV_Target { return picture.Sample(nearest, i.uv); }
+)";
+
+    bool enlargeReady() {
+        if (enlargeTried) return enlargePs != nullptr;
+        enlargeTried = true;
+        ComPtr<ID3DBlob> vs, ps, messages;
+        if (FAILED(D3DCompile(kEnlarge, std::strlen(kEnlarge), "enlarge", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vs, &messages)) ||
+            FAILED(D3DCompile(kEnlarge, std::strlen(kEnlarge), "enlarge", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &ps, &messages)) ||
+            FAILED(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &enlargeVs)) ||
+            FAILED(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &enlargePs))) {
+            std::fprintf(stderr, "KAAPlay: zoomed pictures stay smooth: no shader to enlarge them\n");
+            enlargePs.Reset();
+            return false;
+        }
+        D3D11_SAMPLER_DESC sampler{};
+        sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+        sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        sampler.MaxLOD = D3D11_FLOAT32_MAX;
+        if (FAILED(device->CreateSamplerState(&sampler, &pointSampler))) enlargePs.Reset();
+        return enlargePs != nullptr;
+    }
+
+    // `pixels` at w x h in `format` (the swap chain's), made again when either changes.
+    bool makePixels(int w, int h, DXGI_FORMAT format) {
+        if (pixels && pixelsDesc.Width == static_cast<UINT>(w) && pixelsDesc.Height == static_cast<UINT>(h) &&
+            pixelsDesc.Format == format) {
+            return true;
+        }
+        pixels.Reset();
+        pixelsTarget.Reset();
+        pixelsView.Reset();
+        pixelsOutput.Reset();
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = w;
+        desc.Height = h;
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = format;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &pixels)) ||
+            FAILED(device->CreateRenderTargetView(pixels.Get(), nullptr, &pixelsTarget)) ||
+            FAILED(device->CreateShaderResourceView(pixels.Get(), nullptr, &pixelsView))) {
+            pixels.Reset();
+            return false;
+        }
+        pixelsDesc = desc;
+        return true;
+    }
+
+    // `pixels` enlarged into the window at `rect`, each of its pixels a sharp block (point
+    // sampling); black around it.
+    void enlarge() {
+        const float black[4] = {0, 0, 0, 1};
+        context->ClearRenderTargetView(target.Get(), black);
+        const D3D11_VIEWPORT viewport{static_cast<float>(rect.left), static_cast<float>(rect.top),
+                                      static_cast<float>(rect.right - rect.left), static_cast<float>(rect.bottom - rect.top), 0, 1};
+        ID3D11RenderTargetView* targets[1] = {target.Get()};
+        ID3D11ShaderResourceView* views[1] = {pixelsView.Get()};
+        ID3D11SamplerState* samplers[1] = {pointSampler.Get()};
+        context->OMSetRenderTargets(1, targets, nullptr);
+        context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        context->RSSetState(nullptr);
+        context->RSSetViewports(1, &viewport);
+        context->IASetInputLayout(nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(enlargeVs.Get(), nullptr, 0);
+        context->PSSetShader(enlargePs.Get(), nullptr, 0);
+        context->PSSetShaderResources(0, 1, views);
+        context->PSSetSamplers(0, 1, samplers);
+        context->Draw(3, 0);
+        ID3D11ShaderResourceView* none[1] = {nullptr};
+        context->PSSetShaderResources(0, 1, none);
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+
     // Draws `frame` (null: black) where the page's canvas is, and presents. UI thread.
     void draw(const AVFrame* frame) {
         std::lock_guard<std::recursive_mutex> lock(gpu);
         if (!swapChain || width <= 0 || height <= 0) return;
         bool drawn = false;
         const bool visible = frame && hasRect && rect.right > rect.left && rect.bottom > rect.top;
+        const bool enlarged = visible && sharp && enlargeReady();
+        lastSharp = enlarged;
         if (visible && HdrRenderer::IsHdr(frame) && hdrReady()) {
             drawn = drawHdr(frame);
             if (!drawn) ++errors;
@@ -426,10 +537,18 @@ struct NativeVideo::Impl {
         const int mode = hdrMode;
         const bool hdr10 = mode == 1 || (mode == 0 && screenHdr);
         if (!setChain(hdr10) || !makeTargets(false)) return false;
-        const float black[4] = {0, 0, 0, 1};  // (0 is black in PQ, too)
-        context->ClearRenderTargetView(target.Get(), black);
-        if (!hdr.draw(context.Get(), frame, target.Get(), rect, hdr10 ? HdrRenderer::Output::Hdr10 : HdrRenderer::Output::Sdr)) {
-            return false;
+        const auto output = hdr10 ? HdrRenderer::Output::Hdr10 : HdrRenderer::Output::Sdr;
+        if (lastSharp) {  // at its own size, then enlarged
+            const DXGI_FORMAT format = hdr10 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+            if (!makePixels(frame->width, frame->height, format) ||
+                !hdr.draw(context.Get(), frame, pixelsTarget.Get(), RECT{0, 0, frame->width, frame->height}, output)) {
+                return false;
+            }
+            enlarge();
+        } else {
+            const float black[4] = {0, 0, 0, 1};  // (0 is black in PQ, too)
+            context->ClearRenderTargetView(target.Get(), black);
+            if (!hdr.draw(context.Get(), frame, target.Get(), rect, output)) return false;
         }
         if (hdr10) {
             const DXGI_HDR_METADATA_HDR10 metadata = HdrRenderer::Metadata(frame);
@@ -445,7 +564,18 @@ struct NativeVideo::Impl {
 
     bool blit(const AVFrame* frame) {
         if (!makeProcessor(frame->width, frame->height) || !makeTargets()) return false;
-        return process(frame, output.Get(), rect, RECT{0, 0, width, height});
+        if (!lastSharp) return process(frame, output.Get(), rect, RECT{0, 0, width, height});
+        // At its own size (the video processor's colour conversion, no scaling), then enlarged.
+        if (!makePixels(frame->width, frame->height, DXGI_FORMAT_B8G8R8A8_UNORM)) return false;
+        if (!pixelsOutput) {
+            D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC desc{};
+            desc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+            if (FAILED(videoDevice->CreateVideoProcessorOutputView(pixels.Get(), enumerator.Get(), &desc, &pixelsOutput))) return false;
+        }
+        const RECT whole{0, 0, frame->width, frame->height};
+        if (!process(frame, pixelsOutput.Get(), whole, whole)) return false;
+        enlarge();
+        return true;
     }
 
     // The video processor: `frame` into `destination` of `into` (whose whole is `whole`). A zoomed
@@ -660,15 +790,16 @@ void NativeVideo::show(uint64_t id) {
     av_frame_free(&frame);
 }
 
-void NativeVideo::setRect(int x, int y, int width, int height) {
+void NativeVideo::setRect(int x, int y, int width, int height, bool sharp) {
     Impl& d = *impl_;
     if (!available()) return;
     {
         std::lock_guard<std::recursive_mutex> lock(d.gpu);
         const RECT next{x, y, x + std::max(0, width), y + std::max(0, height)};
-        if (d.hasRect && EqualRect(&next, &d.rect)) return;
+        if (d.hasRect && EqualRect(&next, &d.rect) && d.sharp == sharp) return;
         d.rect = next;
         d.hasRect = true;
+        d.sharp = sharp;
     }
     d.redraw();
 }
@@ -717,7 +848,7 @@ uniapi::json NativeVideo::stats() const {
     }
     static const char* const outputs[] = {"none", "sdr", "hdr10", "tonemapped"};
     return {{"presented", d.presented.load()}, {"kept", d.kept.load()}, {"held", held}, {"errors", d.errors.load()},
-            {"output", outputs[d.lastOutput.load() & 3]}, {"screenHdr", d.screenHdr}, {"screenPeak", d.screenPeak}};
+            {"output", outputs[d.lastOutput.load() & 3]}, {"sharp", d.lastSharp.load()}, {"screenHdr", d.screenHdr}, {"screenPeak", d.screenPeak}};
 }
 
 }  // namespace kaa

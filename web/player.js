@@ -963,9 +963,10 @@ function repaintAround() {
     requestAnimationFrame(again);
 }
 
-// Places the picture (fitted or zoomed), drawn at the screen's own pixels up to the video's own:
-// beyond 1:1 the canvas holds the video's pixels and is magnified, each one a sharp square. The
-// text subtitles sit in the lower part of what is seen of it.
+// Places the picture (fitted or zoomed). Fitted, it is drawn at the screen's own pixels, scaled
+// smoothly, larger or smaller than the video. Zoomed past 1:1, the canvas holds the video's pixels
+// and is magnified, each one a sharp square (the native picture likewise: sendVideoRect's sharp).
+// The text subtitles sit in the lower part of what is seen of it.
 function layout() {
     const stage = $('stage');
     const { x, y, w, h, width, height } = placement();
@@ -976,7 +977,7 @@ function layout() {
     canvas.style.height = `${h}px`;
     const scale = window.devicePixelRatio || 1;
     const rows = videoRows();
-    const magnified = rows > 0 && h * scale > rows + 0.5;
+    const magnified = !view.fit && rows > 0 && h * scale > rows + 0.5;  // zoomed past 1:1 only
     const pixels = magnified ? rows / (h * scale) : 1;  // canvas pixels per screen pixel
     const pixelWidth = Math.max(1, Math.round(w * scale * pixels));
     const pixelHeight = Math.max(1, Math.round(h * scale * pixels));
@@ -1062,14 +1063,16 @@ function onPicture(event) {
     return event.clientX >= r.left && event.clientX < r.right && event.clientY >= r.top && event.clientY < r.bottom;
 }
 
-// Where the native picture goes: the canvas, in the window's physical pixels.
+// Where the native picture goes: the canvas, in the window's physical pixels; and sharp, zoomed past
+// 1:1 (its pixels as sharp squares, as the canvas's), or smooth.
 let lastVideoRect = '';
 function sendVideoRect(force = false) {
     if (!state.config || !state.config.native) return;
     const r = host.canvas.getBoundingClientRect();
     const scale = window.devicePixelRatio || 1;
-    const rect = { x: Math.round(r.left * scale), y: Math.round(r.top * scale), w: Math.round(r.width * scale), h: Math.round(r.height * scale) };
-    const key = `${rect.x},${rect.y},${rect.w},${rect.h}`;
+    const rect = { x: Math.round(r.left * scale), y: Math.round(r.top * scale), w: Math.round(r.width * scale), h: Math.round(r.height * scale),
+                   sharp: host.canvas.classList.contains('magnified') };
+    const key = `${rect.x},${rect.y},${rect.w},${rect.h},${rect.sharp}`;
     if (!force && key === lastVideoRect) return;
     lastVideoRect = key;
     app.emit('videoRect', rect);

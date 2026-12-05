@@ -26,7 +26,7 @@
 //   neighbours()                     -> {previous, next}: the clips beside this one in its folder
 //   openNeighbour(direction)         opens the previous (-1) or next (+1) one -> whether there was one
 // Events from the page: "clock" {t, rate, moving, s}; "present" {id}: show native picture id;
-// "videoRect" {x, y, w, h}: where the canvas is, in physical pixels. Events to it: "opened" (the file's details),
+// "videoRect" {x, y, w, h, sharp}: where the canvas is, in physical pixels; sharp: zoomed past 1:1. Events to it: "opened" (the file's details),
 // "eof", "error", "closed", "subtitle", "export" (progress), "saved"; streams "video" and "audio".
 
 #include "export.hpp"
@@ -268,7 +268,7 @@ int main() {
     });
     app.on("present", [&](const json& p) { player.present(p.value("id", uint64_t{0})); });
     app.on("videoRect", [&](const json& r) {
-        player.setVideoRect(r.value("x", 0), r.value("y", 0), r.value("w", 0), r.value("h", 0));
+        player.setVideoRect(r.value("x", 0), r.value("y", 0), r.value("w", 0), r.value("h", 0), r.value("sharp", false));
     });
     app.on("clock", [&](const json& c) {
         player.setClock(c.value("t", 0.0), c.value("rate", 1.0), c.value("moving", false), c.value("s", 0));

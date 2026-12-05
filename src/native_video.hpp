@@ -49,8 +49,9 @@ public:
     uint64_t keep(const AVFrame* frame, int serial);
     // UI thread: shows picture `id` (0: nothing, black). The pictures kept before it go.
     void show(uint64_t id);
-    // UI thread: where the picture goes, in the page area's physical pixels (the page's canvas).
-    void setRect(int x, int y, int width, int height);
+    // UI thread: where the picture goes, in the page area's physical pixels (the page's canvas);
+    // sharp: zoomed past 1:1, its own pixels enlarged as sharp squares (fitted: smoothly scaled).
+    void setRect(int x, int y, int width, int height, bool sharp = false);
     // UI thread: the pictures of serials before `serial` that aren't on screen go (a seek).
     void dropBefore(int serial);
     // UI thread: every picture goes (the file closed); black.

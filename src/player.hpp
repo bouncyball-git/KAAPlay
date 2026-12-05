@@ -87,7 +87,7 @@ public:
     // The page shows the native picture `id` (meta.native; 0: none).
     void present(uint64_t id);
     // Where the page's canvas is, in physical pixels (for the native picture).
-    void setVideoRect(int x, int y, int width, int height);
+    void setVideoRect(int x, int y, int width, int height, bool sharp = false);
     // The native output's description ("" when the page draws the pictures).
     std::string nativeVideo() const;
     // Whether files opened from now on use the native output (the self-test turns it off).
