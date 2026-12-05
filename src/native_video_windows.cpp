@@ -537,18 +537,18 @@ float4 ps(Out i) : SV_Target { return picture.Sample(nearest, i.uv); }
         const int mode = hdrMode;
         const bool hdr10 = mode == 1 || (mode == 0 && screenHdr);
         if (!setChain(hdr10) || !makeTargets(false)) return false;
-        const auto output = hdr10 ? HdrRenderer::Output::Hdr10 : HdrRenderer::Output::Sdr;
+        const auto hdrOutput = hdr10 ? HdrRenderer::Output::Hdr10 : HdrRenderer::Output::Sdr;
         if (lastSharp) {  // at its own size, then enlarged
             const DXGI_FORMAT format = hdr10 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
             if (!makePixels(frame->width, frame->height, format) ||
-                !hdr.draw(context.Get(), frame, pixelsTarget.Get(), RECT{0, 0, frame->width, frame->height}, output)) {
+                !hdr.draw(context.Get(), frame, pixelsTarget.Get(), RECT{0, 0, frame->width, frame->height}, hdrOutput)) {
                 return false;
             }
             enlarge();
         } else {
             const float black[4] = {0, 0, 0, 1};  // (0 is black in PQ, too)
             context->ClearRenderTargetView(target.Get(), black);
-            if (!hdr.draw(context.Get(), frame, target.Get(), rect, output)) return false;
+            if (!hdr.draw(context.Get(), frame, target.Get(), rect, hdrOutput)) return false;
         }
         if (hdr10) {
             const DXGI_HDR_METADATA_HDR10 metadata = HdrRenderer::Metadata(frame);
@@ -584,7 +584,7 @@ float4 ps(Out i) : SV_Target { return picture.Sample(nearest, i.uv); }
     bool process(const AVFrame* frame, ID3D11VideoProcessorOutputView* into, const RECT& destination, const RECT& whole) {
         ID3D11VideoProcessorInputView* input = inputView(frame);
         if (!input) return false;
-        RECT shown{};
+        RECT inWindow{};
         const auto nothing = [&] {  // nothing of it in the window (a window of no size): black
             if (into == output.Get() && target) {
                 const float black[4] = {0, 0, 0, 1};
@@ -592,16 +592,16 @@ float4 ps(Out i) : SV_Target { return picture.Sample(nearest, i.uv); }
             }
             return true;
         };
-        if (!IntersectRect(&shown, &destination, &whole)) return nothing();
+        if (!IntersectRect(&inWindow, &destination, &whole)) return nothing();
         const double sx = static_cast<double>(frame->width) / (destination.right - destination.left);
         const double sy = static_cast<double>(frame->height) / (destination.bottom - destination.top);
         const auto at = [](double v, int most) { return std::clamp(static_cast<int>(std::lround(v)), 0, most); };
-        RECT source{at((shown.left - destination.left) * sx, frame->width), at((shown.top - destination.top) * sy, frame->height),
-                    at((shown.right - destination.left) * sx, frame->width), at((shown.bottom - destination.top) * sy, frame->height)};
+        RECT source{at((inWindow.left - destination.left) * sx, frame->width), at((inWindow.top - destination.top) * sy, frame->height),
+                    at((inWindow.right - destination.left) * sx, frame->width), at((inWindow.bottom - destination.top) * sy, frame->height)};
         if (source.right <= source.left || source.bottom <= source.top) return nothing();  // less than a pixel of it
         ID3D11VideoProcessor* vp = processor.Get();
         videoContext->VideoProcessorSetStreamSourceRect(vp, 0, TRUE, &source);
-        videoContext->VideoProcessorSetStreamDestRect(vp, 0, TRUE, &shown);
+        videoContext->VideoProcessorSetStreamDestRect(vp, 0, TRUE, &inWindow);
         videoContext->VideoProcessorSetOutputTargetRect(vp, TRUE, &whole);
         if (videoContext1) {
             videoContext1->VideoProcessorSetStreamColorSpace1(vp, 0, InputColorSpace(frame));
